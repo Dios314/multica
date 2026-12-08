@@ -290,6 +290,11 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 출력과 도구 실행이 모두 없을 때의 무응답 상한. `0`이면 watchdog 전체가 비활성화됩니다 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | `MULTICA_AGENT_IDLE_WATCHDOG`와 동일 | 단일 도구 호출이 계속 무응답인 시간 상한. 모델보다 도구에 더 여유를 주고 싶을 때만 따로 설정하며, `0`이면 도구 실행 중에는 강제 종료하지 않습니다. Cursor의 백그라운드 셸은 실행한 프로세스가 종료될 때까지 실행 중으로 간주됩니다. 이 상한에 도달하면 데몬이 해당 프로세스를 정리하고, Cursor가 최종 결과를 내도록 새 watchdog 예산을 부여합니다. 프로세스 소유권이나 정리를 검증할 수 없으면 일반적인 실행 취소 정책이 적용됩니다 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 전용 무응답 기준값 |
+| `MULTICA_AGENT_FIRST_EVENT_TIMEOUT` | `5m` | 실행의 첫 메시지까지 기다리는 상한. 이 시간 동안 아무 메시지도 내지 않는 런타임은 멈춘 것으로 간주해 강제 종료합니다. `0`이면 이 타이머만 꺼집니다 |
+| `MULTICA_AGENT_PROBE_INTERVAL` | `30s` | 이 시간 동안 조용하면 데몬이 `get_state`로 Pi RPC 런타임을 확인하며, 이후 확인 주기도 같은 값입니다. Pi print 모드와 DSH에는 확인 수단이 없어 `MULTICA_AGENT_NO_PROGRESS_SILENCE`에만 의존합니다 |
+| `MULTICA_AGENT_PROBE_FAILURES` | `3` | 실행을 강제 종료하는 연속 확인 실패 횟수. 확인에 성공해도 무진전 예산은 연장되지 않습니다. 확인에는 응답하지만 agent 루프가 진행되지 않는 실행은 `MULTICA_AGENT_NO_PROGRESS_SILENCE`가 중지합니다 |
+| `MULTICA_AGENT_NO_PROGRESS_SILENCE` | `5m` | Pi 또는 DSH 턴이 진행되지 않을 때의 무응답 예산. 프로토콜 확인 수단의 유무와 관계없이 적용되며, RPC 세션에서 제어 루프가 계속 응답해도 agent 루프가 교착된 경우도 포함합니다. `MULTICA_AGENT_IDLE_WATCHDOG`를 좁히기만 합니다 |
+| `MULTICA_AGENT_SHORT_TOOL_WATCHDOG` | `10m` | Pi와 DSH의 도구 실행 중 예산. MCP나 셸 호출이 끝나지 않아도 제어 루프는 확인에 계속 응답하므로, 이 멈춤을 제한하는 것은 이 예산뿐입니다. `MULTICA_AGENT_TOOL_WATCHDOG`를 좁히기만 합니다 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle과 tool 예산 중 큰 값. 데몬 watchdog이 꺼져 있으면 `10m` | Codex 의미 활동 없음 기준값. Codex 타이머는 도구가 실행 중인지 알 수 없습니다. `MULTICA_AGENT_IDLE_WATCHDOG`가 `0`이고 이 변수를 설정하지 않으면 Codex는 자체 기본값인 `10m`을 사용합니다. |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 첫 턴 무진행 상한의 명시적 재정의; `0` 은 기본값 유지. 실제 첫 턴 대기는 여전히 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 및 전체 실행 타임아웃으로 제한됨 — `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 을 이 값보다 엄격히 크게(여유를 두고) 설정해야 하며, 그렇지 않으면 대기가 그 값으로 잘리고 모델 카탈로그 시작 재시도가 건너뛰어짐. 값이 같으면 충분하지 않음: 의미 타이머가 먼저 시작되므로 값이 같을 때도 재시도가 손실될 수 있음 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`, `thread/start`·`thread/resume`: `60s` | Codex app-server 시작 handshake 상한. 명시적으로 설정한 값은 두 예산을 모두 일괄 재정의합니다 |

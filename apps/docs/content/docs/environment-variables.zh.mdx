@@ -290,6 +290,11 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 没有输出且没有工具执行时的静默上限；`0` 表示整套 watchdog 关闭 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | 同 `MULTICA_AGENT_IDLE_WATCHDOG` | 单个工具调用持续静默的上限；只有希望工具比模型有更多余量时才单独设置，`0` 表示工具执行期间永不强制停止。Cursor 的后台 shell 在它启动的进程退出前一直算作执行中；到达这个上限时，守护进程会停止这些进程，并给 Cursor 一段新的 watchdog 预算来产出终态结果。若进程归属或清理无法验证，则回到普通的运行取消策略 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 专用静默阈值 |
+| `MULTICA_AGENT_FIRST_EVENT_TIMEOUT` | `5m` | 运行首条消息的等待上限；超过此时长仍无任何消息的运行时视为卡死并被强制停止。`0` 仅关闭该计时器 |
+| `MULTICA_AGENT_PROBE_INTERVAL` | `30s` | 静默多久后守护进程用 `get_state` 探测 Pi RPC 运行时，以及后续探测的间隔。Pi print 模式与 DSH 没有可用的探测，只能依赖 `MULTICA_AGENT_NO_PROGRESS_SILENCE` |
+| `MULTICA_AGENT_PROBE_FAILURES` | `3` | 连续探测失败多少次后强制停止运行。探测成功不会延长无进展预算：控制环持续应答但 agent 循环不再推进的运行仍会被 `MULTICA_AGENT_NO_PROGRESS_SILENCE` 停止 |
+| `MULTICA_AGENT_NO_PROGRESS_SILENCE` | `5m` | Pi 或 DSH 回合停止推进时的静默预算。无论是否有协议探测都会生效，包括 RPC 会话控制环仍在应答、但 agent 循环已死锁的情况。只会收窄 `MULTICA_AGENT_IDLE_WATCHDOG` |
+| `MULTICA_AGENT_SHORT_TOOL_WATCHDOG` | `10m` | Pi 与 DSH 的工具执行预算。它们的控制循环在 MCP 或 shell 调用永不返回时仍能应答探测，因此只有这个预算能约束该挂起。只会收窄 `MULTICA_AGENT_TOOL_WATCHDOG` |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle 与 tool 预算中较大的值；守护进程的 watchdog 关闭时为 `10m` | Codex 语义静默阈值。Codex 的计时器无法判断是否正在执行工具。`MULTICA_AGENT_IDLE_WATCHDOG` 为 `0` 且未设置此变量时，Codex 使用自己的默认值 `10m`。 |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | 显式覆盖 Codex 首轮无进展上限；`0` 保持默认值。实际首轮等待仍受 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 和总执行超时限制——需将 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 设为严格大于此值（并留出余量），否则等待会被截断至该值，且会跳过模型目录启动重试。设为相等还不够：语义计时器先启动，两者相等时仍可能丢失该重试 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`；`thread/start`、`thread/resume`：`60s` | Codex app-server 启动握手上限；显式设置后会统一覆盖两类预算 |
