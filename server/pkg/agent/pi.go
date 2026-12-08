@@ -62,6 +62,14 @@ const piExitPipeDrainGrace = 250 * time.Millisecond
 // sleeps would hold the daemon's runtime slot for the whole idle budget.
 const piSettledExitGrace = 2 * time.Second
 
+// piPrintEndQuietPeriod is the quiet window after a print-mode agent_end
+// before that frame counts as the run's terminal boundary. Pi can still start
+// an automatic retry, overflow compaction, or a queued run after agent_end;
+// each announces itself with a run-start event, which withdraws the pending
+// boundary. A run that never reaches agent_settled is handed over after this
+// window plus the usual bounded exit instead of waiting for process exit.
+const piPrintEndQuietPeriod = piSettledExitGrace
+
 // piTurnErrorGuard owns the only timer associated with a pending Pi turn
 // error. The stream goroutine records protocol activity; the timer callback
 // invokes the execution's bounded stop path after re-checking the state. It
@@ -209,6 +217,93 @@ func (g *piTurnErrorGuard) terminalObserved() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.terminal
+}
+
+// piTerminalBoundary publishes a run's terminal boundary at most once. A
+// frame that settles the run outright commits synchronously. Print mode's
+// agent_end is not final on its own: Pi can still auto-retry, compact and
+// retry, or start a run for queued messages, and every one of those emits a
+// run-start event first. The fallback therefore arms a quiet period that a
+// continuation cancels; a frame that never settles the run still hands over
+// after that bound instead of waiting on process exit.
+type piTerminalBoundary struct {
+	mu         sync.Mutex
+	quiet      time.Duration
+	settle     func()
+	timer      *time.Timer
+	generation uint64
+	committed  bool
+}
+
+func newPiTerminalBoundary(quiet time.Duration, settle func()) *piTerminalBoundary {
+	return &piTerminalBoundary{quiet: quiet, settle: settle}
+}
+
+func (b *piTerminalBoundary) arm() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.committed {
+		return
+	}
+	b.generation++
+	generation := b.generation
+	if b.timer != nil {
+		b.timer.Stop()
+	}
+	b.timer = time.AfterFunc(b.quiet, func() { b.expire(generation) })
+}
+
+func (b *piTerminalBoundary) expire(generation uint64) {
+	b.mu.Lock()
+	if b.committed || generation != b.generation {
+		b.mu.Unlock()
+		return
+	}
+	b.timer = nil
+	b.committed = true
+	settle := b.settle
+	b.mu.Unlock()
+	settle()
+}
+
+// commit records an authoritative settle frame such as agent_settled.
+func (b *piTerminalBoundary) commit() {
+	b.mu.Lock()
+	if b.committed {
+		b.mu.Unlock()
+		return
+	}
+	b.committed = true
+	b.generation++
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	}
+	settle := b.settle
+	b.mu.Unlock()
+	settle()
+}
+
+// cancel withdraws an armed fallback. A run-start event after agent_end, an
+// aborted frame, or the end of the event stream all leave the exit path to
+// decide the outcome.
+func (b *piTerminalBoundary) cancel() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.committed {
+		return
+	}
+	b.generation++
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	}
+}
+
+func (b *piTerminalBoundary) observed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.committed
 }
 
 func stripPiToolCallMarkup(s string) string {
@@ -603,7 +698,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 			return
 		case <-time.After(piSettledExitGrace):
 		}
-		b.cfg.Logger.Info(label+" settled but did not exit; stopping runtime")
+		b.cfg.Logger.Info(label + " settled but did not exit; stopping runtime")
 		_ = finishCleanup()
 	}()
 
@@ -614,6 +709,14 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 	turnErrors := newPiTurnErrorGuard(turnErrorGrace, func() {
 		b.cfg.Logger.Info(label + " turn error recovery grace expired; stopping runtime")
 		cancelProcess()
+	})
+	// agent_settled is Pi's only final-idle signal, and print mode forwards it
+	// too, so both modes share one terminal boundary. agent_end is the fallback
+	// for a run that never reaches it; it commits after a quiet period so a
+	// continuation Pi starts after agent_end is not mistaken for a hang.
+	terminal := newPiTerminalBoundary(piPrintEndQuietPeriod, func() {
+		turnErrors.markTerminal()
+		settledOnce.Do(func() { close(settledCh) })
 	})
 
 	// Write concurrently with stdout consumption. A large prompt can fill the
@@ -677,7 +780,6 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		// partial on each delta); the shared stream bound covers that.
 		scanner := newAgentStreamScanner(stdout)
 		var textBuffer strings.Builder
-		settledTerminal := false
 
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -714,23 +816,31 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 
 			switch evt.Type {
 			case "agent_settled":
-				if rpcMode && evt.Aborted && finalStatus == "completed" {
-					finalStatus = "aborted"
-					finalError = "pi execution aborted"
-				} else if rpcMode {
-					// Non-aborted agent_settled is this run's terminal frame.
+				// agent_settled is Pi's only final-idle signal, and print mode
+				// forwards it after retries, compaction and queued runs finish.
+				terminal.cancel()
+				if evt.Aborted {
+					if finalStatus == "completed" {
+						finalStatus = "aborted"
+						finalError = "pi execution aborted"
+					}
+				} else {
 					// Publish that boundary before the bounded exit starts so the
 					// daemon can let this outcome outrank a racing force stop.
-					settledTerminal = true
-					turnErrors.markTerminal()
-					settledOnce.Do(func() { close(settledCh) })
+					terminal.commit()
 				}
 			case "agent_start":
+				terminal.cancel()
 				trySend(msgCh, Message{Type: MessageStatus, Status: "running"})
 
 			case "turn_start":
+				terminal.cancel()
 				output.Reset()
 				textBuffer.Reset()
+
+			case "auto_retry_start", "compaction_start":
+				// Pi is continuing the run; an earlier agent_end was not final.
+				terminal.cancel()
 
 			case "message_update":
 				if evt.AssistantMessageEvent == nil {
@@ -804,21 +914,30 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				}
 
 			case "agent_end":
-				// agent_end closes the run, and its last assistant message holds
+				// agent_end closes a run, and its last assistant message holds
 				// the run's terminal state. Pi 0.74.0 and earlier report a
 				// failure raised outside a model stream, such as an API key they
 				// cannot resolve, only here: no turn_end, no error event, and
 				// print mode still exits 0. Record it like a turn_end error, so
 				// an automatic retry or a later successful turn still clears it.
+				terminal.cancel()
 				msg := lastPiAssistantMessage(evt.Messages)
-				if msg == nil || msg.StopReason != "error" {
-					continue
+				if msg != nil && msg.StopReason == "error" {
+					runError := msg.ErrorMessage
+					if runError == "" {
+						runError = label + " ended the run with an error"
+					}
+					turnErrors.record(runError)
 				}
-				runError := msg.ErrorMessage
-				if runError == "" {
-					runError = label + " ended the run with an error"
+				// RPC mode settles on agent_settled because Pi can follow
+				// agent_end with a retry, a queued run, or overflow compaction.
+				// Print mode has no steering channel, so an agent_end that
+				// explicitly declines to retry arms the fallback boundary.
+				// Older Pi versions do not report willRetry and keep the
+				// exit-bound behavior.
+				if !rpcMode && (msg == nil || msg.StopReason != "aborted") && evt.WillRetry != nil && !*evt.WillRetry {
+					terminal.arm()
 				}
-				turnErrors.record(runError)
 
 			case "error":
 				errText := decodePiString(evt.Message)
@@ -841,6 +960,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				}
 			}
 		}
+		// The stream is over; a fallback boundary that has not committed by now
+		// must not publish after the exit path decides the outcome.
+		terminal.cancel()
 		scanErr := scanner.Err()
 		if rpcMode && scanErr == nil && !supplements.isSettled() && processCtx.Err() == nil && finalStatus == "completed" {
 			finalStatus = "failed"
@@ -906,7 +1028,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		writeErr := <-writeErrCh
 		authoritativeTerminal := false
 
-		if settledTerminal {
+		if terminal.observed() {
 			// Pi already published this run's terminal frame. A timeout or
 			// cancellation that lands during the bounded exit, and any read or
 			// wait error the cleanup itself caused, must not rewrite the outcome.
@@ -1128,6 +1250,12 @@ type piStreamEvent struct {
 
 	// agent_end: the messages the agent run produced, oldest first.
 	Messages json.RawMessage `json:"messages,omitempty"`
+
+	// agent_end: Pi's retry decision for the run that just ended. Nil when the
+	// event or Pi version does not report it. False means no automatic retry
+	// follows, but queued messages or a compaction retry can still start a
+	// new run, so the adapter waits for a quiet period before committing.
+	WillRetry *bool `json:"willRetry,omitempty"`
 
 	// auto_retry_end
 	Success    bool   `json:"success,omitempty"`
