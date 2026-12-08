@@ -1,7 +1,7 @@
 // Display grouping for `agent_task_queue.failure_reason`.
 //
-// The backend taxonomy (server/pkg/taskfailure) has 26 reasons, which is far
-// too many series for a stacked chart or a scannable breakdown list. These
+// The backend taxonomy (server/pkg/taskfailure) has far more reasons than are
+// useful as series in a stacked chart or a scannable breakdown list. These
 // seven classes are the granularity an operator actually acts on: an auth
 // spike means "go re-auth", a rate-limit spike means "back off or raise the
 // cap", a runtime spike means "a daemon is down". The raw reason stays on the
@@ -23,7 +23,7 @@ export const FAILURE_CLASSES = [
 
 export type FailureClass = (typeof FAILURE_CLASSES)[number];
 
-// Reason → class. Keys are the wire values written by the backend: the 26
+// Reason → class. Keys are the wire values written by the backend: the
 // canonical `taskfailure.Reason` strings, the `"unclassified"` sentinel the
 // failure rollups substitute for a failed row with an empty column, and the
 // pre-MUL-1949 coarse values that still sit in historical rows.
@@ -46,6 +46,13 @@ const REASON_CLASS: Record<string, FailureClass> = {
   timeout: "timeout",
   "agent_error.agent_timeout": "timeout",
   codex_semantic_inactivity: "timeout",
+  // Liveness watchdog verdicts share the timeout class: the run stopped
+  // making progress and the daemon force-stopped it. They stay distinct wire
+  // values in the breakdown, where only the raw reason names the defect.
+  idle_watchdog: "timeout",
+  probe_timeout: "timeout",
+  tool_watchdog: "timeout",
+  terminal_handoff_timeout: "timeout",
 
   // The upstream model API misbehaved or was asked for something it rejected.
   "agent_error.provider_server_error": "provider",
@@ -59,6 +66,10 @@ const REASON_CLASS: Record<string, FailureClass> = {
   runtime_offline: "runtime",
   runtime_recovery: "runtime",
   queued_expired: "runtime",
+  // The host ran out of memory. The agent's own logic did not fail and a
+  // retry on the same machine reproduces it, so this is capacity — the same
+  // operator response as a runtime that cannot start, not an agent defect.
+  oom_exit: "runtime",
   "agent_error.runtime_missing_executable": "runtime",
   "agent_error.runtime_version_unsupported": "runtime",
   // The daemon could not fetch the agent's skills from the control plane, so

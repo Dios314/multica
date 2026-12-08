@@ -111,7 +111,8 @@ func explicitContextOverflow(lower string) bool {
 }
 
 // Classify maps a free-form error string from the agent runtime / CLI
-// to an agent_error.* sub-reason. Always returns a valid
+// to an agent_error.* sub-reason, with one deliberate exception: host memory
+// exhaustion returns the platform-side ReasonOOMExit. Always returns a valid
 // Reason; falls back to ReasonAgentUnknown when no rule matches and for
 // empty input.
 //
@@ -300,6 +301,35 @@ func classifyAgentErrorText(lower string) Reason {
 	),
 		providerHTTP5xxRe.MatchString(lower):
 		return ReasonAgentProviderServerError
+
+	// 6b. Host memory exhaustion. Deliberately ahead of rule 7 and rule 13:
+	//     an OOM-killed runtime can surface as "signal: killed" or a bare
+	//     exit status, and rule 13 would file it as a generic process
+	//     failure where fleet health cannot see the resource dimension. The
+	//     Windows entries are the decimal and hex forms Go prints for
+	//     STATUS_NO_MEMORY (0xC0000017) and STATUS_INSUFFICIENT_RESOURCES
+	//     (0xC000009A). A 137 that this daemon produced itself arrives as a
+	//     watchdog/timeout status, not through this classifier.
+	case containsAny(lower,
+		"heap out of memory",
+		"out of memory",
+		"outofmemory",
+		"cannot allocate memory",
+		"std::bad_alloc",
+		"oom killer",
+		"oom-kill",
+		"oom_kill",
+		"exit status 137",
+		"exit code 137",
+		"status 137",
+		"3221225495",
+		"-1073741801",
+		"3221225626",
+		"-1073741670",
+		"0xc0000017",
+		"0xc000009a",
+	):
+		return ReasonOOMExit
 
 	// 7. Provider network. Stream cut, dial failures, DNS / I/O
 	//    timeout below the HTTP layer. "connection closed" / "mid-response"

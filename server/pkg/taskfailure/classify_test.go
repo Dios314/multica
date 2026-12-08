@@ -158,8 +158,8 @@ func TestClassifyRules(t *testing.T) {
 		{"below the minimum supported version", "claude CLI 0.1.0 is below the minimum supported version 0.5.0", ReasonAgentRuntimeVersionUnsupported},
 		{"requires a newer version", "this protocol requires a newer version of the runtime", ReasonAgentRuntimeVersionUnsupported},
 
-		// 13. Process failure.
-		{"exit status", "agent exit status 137", ReasonAgentProcessFailure},
+		// 13. Process failure. A 137 is OOM-exit evidence instead (rule 6b).
+		{"exit status", "agent exit status 2", ReasonAgentProcessFailure},
 		{"signal", "agent terminated by signal: killed", ReasonAgentProcessFailure},
 		{"panic", "panic: runtime error: invalid memory address", ReasonAgentProcessFailure},
 		{"sigsegv", "fatal error: SIGSEGV", ReasonAgentProcessFailure},

@@ -24,7 +24,9 @@
 //     anything the agent process did:
 //
 //     queued_expired, runtime_offline, runtime_reconnect_timeout,
-//     runtime_recovery, timeout, iteration_limit, agent_blocked,
+//     runtime_recovery, timeout, idle_watchdog, probe_timeout,
+//     tool_watchdog, terminal_handoff_timeout, oom_exit,
+//     iteration_limit, agent_blocked,
 //     api_invalid_request, skill_bundle_unavailable,
 //     runtime_cli_timeout, environment_prepare_failed,
 //     local_directory_missing, invalid_task_identity,
@@ -93,6 +95,45 @@ const (
 	// Written by FailStaleTasks (server) and the daemon's per-task
 	// agent timeout path.
 	ReasonTimeout Reason = "timeout"
+
+	// ReasonIdleWatchdog: the daemon's liveness watchdog force-stopped a run
+	// that produced no event for its silence budget (or never produced its
+	// first event at all). The runtime may still be running, but it is not
+	// making progress the platform can observe. Distinct from ReasonTimeout,
+	// which is an absolute wall-clock deadline, and from ReasonProbeTimeout,
+	// which means the runtime failed to answer its own control protocol.
+	ReasonIdleWatchdog Reason = "idle_watchdog"
+
+	// ReasonProbeTimeout: the runtime still answered process liveness but
+	// failed the daemon's in-session probe enough consecutive times that its
+	// control loop is wedged. Emitted only by backends that expose Probe.
+	ReasonProbeTimeout Reason = "probe_timeout"
+
+	// ReasonToolWatchdog: the daemon's tool watchdog force-stopped a run whose
+	// tool_use never received its matching tool_result within the provider's
+	// in-flight-tool budget. The control loop may still answer probes (which
+	// is why probes cannot cover this case); what is stuck is the tool call
+	// itself — the tool watchdog is the only signal that sees it. Distinct
+	// from idle_watchdog, which means no event at all.
+	ReasonToolWatchdog Reason = "tool_watchdog"
+
+	// ReasonTerminalHandoffTimeout: the backend advertised a terminal boundary
+	// (Session.TerminalObserved) and was force-stopped, but did not deliver a
+	// Result within the hand-off budget. A backend with confirmed cleanup
+	// reports ReasonProcessCleanupUnconfirmed instead, because the remaining
+	// risk is unowned processes rather than a lost result.
+	ReasonTerminalHandoffTimeout Reason = "terminal_handoff_timeout"
+
+	// ReasonOOMExit: the runtime process died from host memory exhaustion —
+	// the kernel's OOM killer (exit 137), a V8 heap OOM, an allocation
+	// failure, or the matching Windows status codes. Platform-side rather
+	// than agent_error.*: the runtime's own logic did not fail, the machine
+	// ran out of memory. Split from process_failure so fleet health can size
+	// the host resources the failure points at. Classify produces it from
+	// exit and exception evidence; a 137 that this daemon caused itself
+	// (watchdog or timeout force stop) never reaches Classify, because those
+	// paths report their own reasons.
+	ReasonOOMExit Reason = "oom_exit"
 
 	// Process cleanup is a separate, non-retryable failure even when the
 	// provider succeeded or the user cancelled. Blocked successors do not
@@ -317,6 +358,11 @@ var allReasons = []Reason{
 	ReasonRuntimeReconnectTimeout,
 	ReasonRuntimeRecovery,
 	ReasonTimeout,
+	ReasonIdleWatchdog,
+	ReasonProbeTimeout,
+	ReasonToolWatchdog,
+	ReasonTerminalHandoffTimeout,
+	ReasonOOMExit,
 	ReasonProcessCleanupUnconfirmed,
 	ReasonProcessCleanupBlocked,
 	ReasonIterationLimit,
