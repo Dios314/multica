@@ -11,8 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 const (
@@ -23,6 +26,10 @@ const (
 	DshProtocolVersion = 1
 	dshCancelGrace     = 3 * time.Second
 	dshTerminateGrace  = 2 * time.Second
+	// dshTerminalExitGrace is how long the bridge gets to exit after it sends
+	// its terminal result. The result is already the run's outcome; the process
+	// must not hold the runtime slot for the whole idle budget if it lingers.
+	dshTerminalExitGrace = 2 * time.Second
 )
 
 // dshBackend drives the Multica DSH bundle over its versioned JSONL
@@ -277,6 +284,7 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
 	procDone := make(chan struct{})
+	state := &dshRunState{usage: make(map[string]TokenUsage)}
 
 	go func() {
 		select {
@@ -299,13 +307,45 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		_ = stdout.Close()
 	}()
 
+	// The result frame decides the run, so it must not wait for process exit.
+	// After a short grace, stop the bridge the same way cancellation does and
+	// report an unconfirmed cleanup if it had to be killed forcibly.
+	var cleanupUnconfirmed atomic.Bool
+	go func() {
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+		for !state.terminal.Load() {
+			select {
+			case <-procDone:
+				return
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+		select {
+		case <-procDone:
+			return
+		case <-time.After(dshTerminalExitGrace):
+		}
+		b.cfg.Logger.Info("dsh sent its terminal result but did not exit; stopping runtime")
+		signalProcessGroup(cmd, syscall.SIGTERM)
+		select {
+		case <-procDone:
+			return
+		case <-time.After(dshTerminateGrace):
+		}
+		cleanupUnconfirmed.Store(true)
+		signalProcessGroup(cmd, syscall.SIGKILL)
+		_ = stdout.Close()
+	}()
+
 	go func() {
 		defer cancel()
 		defer close(msgCh)
 		defer close(resCh)
 		defer func() { _ = stdin.Close() }()
 		started := time.Now()
-		state := dshRunState{usage: make(map[string]TokenUsage)}
 		scanner := newAgentStreamScanner(stdout)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -318,7 +358,7 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 				continue
 			}
 			state.frameCount++
-			handleDshFrame(frame, requestID, msgCh, &state)
+			handleDshFrame(frame, requestID, msgCh, state)
 		}
 		scanErr := scanner.Err()
 		if scanErr != nil {
@@ -350,6 +390,13 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 				result.Error = "dsh exited without a terminal result"
 			}
 		}
+		if cleanupUnconfirmed.Load() {
+			// The result frame was authoritative, but the bridge did not leave
+			// after it and ignored the graceful stop. Report the cleanup
+			// obligation instead of claiming a clean completion.
+			result.Status = taskfailure.ReasonProcessCleanupUnconfirmed.String()
+			result.Error = "dsh did not exit after its terminal result and had to be killed; background processes may still be running"
+		}
 		if result.Error != "" {
 			result.Error = withAgentStderr(result.Error, "dsh", stderrBuf.Tail())
 		}
@@ -360,7 +407,11 @@ func (b *dshBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		resCh <- *result
 	}()
 
-	return &Session{Messages: msgCh, Result: resCh}, nil
+	return &Session{
+		Messages:         msgCh,
+		Result:           resCh,
+		TerminalObserved: state.terminal.Load,
+	}, nil
 }
 
 type dshRunState struct {
@@ -371,6 +422,9 @@ type dshRunState struct {
 	invalidFrames int
 	usage         map[string]TokenUsage
 	result        *Result
+	// terminal is set as soon as the accepted result frame is parsed, before
+	// Result is delivered, which is the ordering the daemon's hand-off relies on.
+	terminal atomic.Bool
 }
 
 func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *dshRunState) {
@@ -423,6 +477,7 @@ func handleDshFrame(frame dshFrame, requestID string, ch chan<- Message, state *
 		if frame.Error != nil {
 			errorText = strings.TrimSpace(frame.Error.Code + ": " + frame.Error.Message)
 		}
+		state.terminal.Store(true)
 		state.result = &Result{
 			Status: frame.Status, Output: frame.Output, Error: errorText,
 			SessionID: frame.SessionID, Usage: state.usage, ResumeRejected: frame.ResumeRejected,

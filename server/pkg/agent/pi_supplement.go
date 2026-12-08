@@ -30,7 +30,12 @@ type piSupplementSession struct {
 	next     uint64
 	steering []string // last queue_update steering snapshot
 	pending  *piSupplementPending
-	done     chan struct{}
+	// probeReplies correlates get_state responses with the daemon's liveness
+	// probes. They are separate from steering so a probe can be answered while
+	// a steer awaits delivery.
+	probeSeq     uint64
+	probeReplies map[string]chan error
+	done         chan struct{}
 }
 
 type piSupplementPending struct {
@@ -136,6 +141,41 @@ func (s *piSupplementSession) stop() {
 	}
 }
 
+// probe asks Pi's RPC loop to report its own state. A successful round trip
+// proves the event loop still reads stdin and writes stdout; it never emits a
+// transcript message, so it cannot refresh the watchdog's activity clock.
+func (s *piSupplementSession) probe(ctx context.Context) error {
+	s.mu.Lock()
+	if s.stopped || s.settled {
+		s.mu.Unlock()
+		return fmt.Errorf("pi run is no longer active")
+	}
+	s.probeSeq++
+	id := fmt.Sprintf("probe-%d", s.probeSeq)
+	reply := make(chan error, 1)
+	if s.probeReplies == nil {
+		s.probeReplies = make(map[string]chan error)
+	}
+	s.probeReplies[id] = reply
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.probeReplies, id)
+		s.mu.Unlock()
+	}()
+	if err := s.write(ctx, map[string]string{"id": id, "type": "get_state"}); err != nil {
+		return err
+	}
+	select {
+	case err := <-reply:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.done:
+		return fmt.Errorf("pi run ended before the probe was answered")
+	}
+}
+
 func (s *piSupplementSession) write(ctx context.Context, command any) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -238,6 +278,16 @@ func (s *piSupplementSession) observe(raw []byte) error {
 	}
 	if event.Type == "response" && event.ID == "initial-prompt" && event.Command == "prompt" && !event.Success {
 		return fmt.Errorf("pi prompt rejected: %s", event.Error)
+	}
+	if event.Type == "response" && event.Command == "get_state" {
+		if reply, ok := s.probeReplies[event.ID]; ok {
+			if event.Success {
+				reply <- nil
+			} else {
+				reply <- fmt.Errorf("pi get_state rejected: %s", event.Error)
+			}
+		}
+		return nil
 	}
 	// Track the queue even without a pending steer so additions are diffed
 	// against Pi's real state, including extension-injected steering.

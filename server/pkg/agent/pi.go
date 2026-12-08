@@ -56,6 +56,12 @@ const defaultPiTurnErrorGrace = 10 * time.Minute
 
 const piExitPipeDrainGrace = 250 * time.Millisecond
 
+// piSettledExitGrace is how long Pi gets to exit after agent_settled before
+// the adapter stops waiting for its process. The run's outcome is already
+// decided at that point; without a bound a runtime that settles and then
+// sleeps would hold the daemon's runtime slot for the whole idle budget.
+const piSettledExitGrace = 2 * time.Second
+
 // piTurnErrorGuard owns the only timer associated with a pending Pi turn
 // error. The stream goroutine records protocol activity; the timer callback
 // invokes the execution's bounded stop path after re-checking the state. It
@@ -574,6 +580,33 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
+
+	// A backend that has read its authoritative terminal result must not hold
+	// the runtime slot open waiting for process exit. Give Pi a short window to
+	// leave on its own, then run the same bounded cleanup the cancellation path
+	// uses. The adapter's own finalization still publishes the Result, so the
+	// outcome carries the cleanup verdict.
+	settledCh := make(chan struct{})
+	var settledOnce sync.Once
+	go func() {
+		select {
+		case <-settledCh:
+		case <-processCtx.Done():
+			return
+		case <-cleanup.done:
+			return
+		}
+		select {
+		case <-cleanup.exited:
+			return
+		case <-cleanup.done:
+			return
+		case <-time.After(piSettledExitGrace):
+		}
+		b.cfg.Logger.Info(label+" settled but did not exit; stopping runtime")
+		_ = finishCleanup()
+	}()
+
 	turnErrorGrace := b.turnErrorGrace
 	if turnErrorGrace <= 0 {
 		turnErrorGrace = defaultPiTurnErrorGrace
@@ -644,6 +677,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		// partial on each delta); the shared stream bound covers that.
 		scanner := newAgentStreamScanner(stdout)
 		var textBuffer strings.Builder
+		settledTerminal := false
 
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -683,6 +717,13 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 				if rpcMode && evt.Aborted && finalStatus == "completed" {
 					finalStatus = "aborted"
 					finalError = "pi execution aborted"
+				} else if rpcMode {
+					// Non-aborted agent_settled is this run's terminal frame.
+					// Publish that boundary before the bounded exit starts so the
+					// daemon can let this outcome outrank a racing force stop.
+					settledTerminal = true
+					turnErrors.markTerminal()
+					settledOnce.Do(func() { close(settledCh) })
 				}
 			case "agent_start":
 				trySend(msgCh, Message{Type: MessageStatus, Status: "running"})
@@ -865,7 +906,16 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		writeErr := <-writeErrCh
 		authoritativeTerminal := false
 
-		if runCtx.Err() == context.DeadlineExceeded {
+		if settledTerminal {
+			// Pi already published this run's terminal frame. A timeout or
+			// cancellation that lands during the bounded exit, and any read or
+			// wait error the cleanup itself caused, must not rewrite the outcome.
+			if lastTurnError != "" && finalStatus == "completed" {
+				finalStatus = "failed"
+				finalError = lastTurnError
+			}
+			authoritativeTerminal = true
+		} else if runCtx.Err() == context.DeadlineExceeded {
 			finalStatus = "timeout"
 			finalError = fmt.Sprintf("%s timed out after %s", label, timeout)
 		} else if runCtx.Err() == context.Canceled {
@@ -979,6 +1029,9 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 	if rpcMode {
 		session.Supplement = supplements.send
 		session.SupplementReady = supplements.ready
+		// Only RPC mode has an in-session control protocol to answer a probe;
+		// print mode degrades to the daemon's process-alive silence budget.
+		session.Probe = supplements.probe
 	}
 	return session, nil
 }
