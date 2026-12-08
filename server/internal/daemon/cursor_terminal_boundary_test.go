@@ -49,7 +49,7 @@ func TestIdleWatchdogYieldsToTerminalObservedDuringCleanup(t *testing.T) {
 			return false
 		}
 
-		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, &last, tools, &fired, &threshold,
+		go new(Daemon).runIdleWatchdog(ctx, idleWatchdogConfig{Window: time.Minute, ToolWindow: time.Minute}, time.Duration(last.Load()), &last, tools, &fired, new(atomic.Int32), &threshold,
 			cancel, make(chan agent.Message), interrupt, terminal.Load, slog.Default())
 
 		synctest.Wait()

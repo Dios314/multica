@@ -4708,7 +4708,7 @@ func TestExecuteAndDrain_IdleWatchdog_UsesPerRunOverride(t *testing.T) {
 		ctx,
 		idleWatchdogBackend{emitOne: true},
 		"p",
-		agent.ExecOptions{IdleWatchdogTimeout: 50 * time.Millisecond},
+		agent.ExecOptions{Liveness: agent.LivenessProfile{Silent: 50 * time.Millisecond}},
 		slog.Default(),
 		"t-idle-override",
 		"",
@@ -4741,7 +4741,7 @@ func TestExecuteAndDrain_IdleWatchdog_GlobalDisableWinsOverPerRunOverride(t *tes
 		ctx,
 		idleWatchdogBackend{emitOne: true},
 		"p",
-		agent.ExecOptions{IdleWatchdogTimeout: 20 * time.Millisecond},
+		agent.ExecOptions{Liveness: agent.LivenessProfile{Silent: 20 * time.Millisecond}},
 		slog.Default(),
 		"t-idle-global-off",
 		"",
@@ -4768,7 +4768,7 @@ func TestExecuteAndDrain_IdleWatchdog_PerRunOverrideCannotExtendGlobalWindow(t *
 		ctx,
 		idleWatchdogBackend{emitOne: true},
 		"p",
-		agent.ExecOptions{IdleWatchdogTimeout: 500 * time.Millisecond},
+		agent.ExecOptions{Liveness: agent.LivenessProfile{Silent: 500 * time.Millisecond}},
 		slog.Default(),
 		"t-idle-global-bound",
 		"",
@@ -4857,7 +4857,7 @@ func TestExecuteAndDrain_LogsEffectiveIdleWatchdog(t *testing.T) {
 			log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 			_, _, err := d.executeAndDrain(context.Background(), backend, "p",
-				agent.ExecOptions{IdleWatchdogTimeout: tt.override}, log, "t-idle-log", "", new(atomic.Int32))
+				agent.ExecOptions{Liveness: agent.LivenessProfile{Silent: tt.override}}, log, "t-idle-log", "", new(atomic.Int32))
 			if err != nil {
 				t.Fatalf("run backend: %v", err)
 			}
@@ -4960,7 +4960,7 @@ func TestExecuteAndDrain_IdleWatchdog_PerRunOverrideStillUsesToolWindow(t *testi
 		context.Background(),
 		longToolCallBackend{toolSilence: 200 * time.Millisecond},
 		"p",
-		agent.ExecOptions{IdleWatchdogTimeout: 50 * time.Millisecond},
+		agent.ExecOptions{Liveness: agent.LivenessProfile{Silent: 50 * time.Millisecond, Tool: 500 * time.Millisecond}},
 		slog.Default(),
 		"t-long-tool-override",
 		"",
@@ -4988,12 +4988,13 @@ func (stuckInFlightToolBackend) Execute(_ context.Context, _ string, _ agent.Exe
 	return &agent.Session{Messages: msgCh, Result: resCh}, nil
 }
 
-func TestExecuteAndDrain_IdleWatchdog_FiresOnStuckInFlightTool(t *testing.T) {
+func TestExecuteAndDrain_ToolWatchdog_FiresOnStuckInFlightTool(t *testing.T) {
 	t.Parallel()
 
 	d := newTestDaemon(t)
 	// The normal idle window would be skipped while a tool is in flight; the
-	// AgentToolWatchdog budget is what must fire here.
+	// AgentToolWatchdog budget is what must fire here, and the verdict names
+	// the tool call rather than generic silence.
 	d.cfg.AgentIdleWatchdog = 50 * time.Millisecond
 	d.cfg.AgentToolWatchdog = 50 * time.Millisecond
 
@@ -5005,8 +5006,8 @@ func TestExecuteAndDrain_IdleWatchdog_FiresOnStuckInFlightTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if result.Status != "idle_watchdog" {
-		t.Fatalf("expected status=idle_watchdog for a hung in-flight tool, got %q (err=%q)", result.Status, result.Error)
+	if result.Status != "tool_watchdog" {
+		t.Fatalf("expected status=tool_watchdog for a hung in-flight tool, got %q (err=%q)", result.Status, result.Error)
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("tool watchdog took too long to fire: %s (window=%s)", elapsed, d.cfg.AgentToolWatchdog)

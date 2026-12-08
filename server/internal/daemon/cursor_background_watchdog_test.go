@@ -97,8 +97,8 @@ func TestExecuteAndDrain_BackgroundToolWatchdog(t *testing.T) {
 		{name: "budget stops tool and preserves result", idle: 50 * time.Millisecond, tool: 100 * time.Millisecond, status: "completed", cleanup: true},
 		{name: "disabled suite", tool: 50 * time.Millisecond, natural: 150 * time.Millisecond, status: "completed"},
 		{name: "disabled tool budget", idle: 50 * time.Millisecond, natural: 150 * time.Millisecond, status: "completed"},
-		{name: "unverified process falls back", idle: 50 * time.Millisecond, tool: 100 * time.Millisecond, invalid: true, status: "idle_watchdog"},
-		{name: "foreground still gets bounded", idle: 50 * time.Millisecond, tool: 100 * time.Millisecond, mixed: true, status: "idle_watchdog", cleanup: true},
+		{name: "unverified process falls back", idle: 50 * time.Millisecond, tool: 100 * time.Millisecond, invalid: true, status: "tool_watchdog"},
+		{name: "foreground still gets bounded", idle: 50 * time.Millisecond, tool: 100 * time.Millisecond, mixed: true, status: "tool_watchdog", cleanup: true},
 		{name: "missing terminal still gets bounded", idle: 50 * time.Millisecond, tool: 100 * time.Millisecond, noResult: true, status: "idle_watchdog", cleanup: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,7 +135,7 @@ func TestBackgroundToolWatchdogShortOverride(t *testing.T) {
 		last.Store(int64(awakeclock.Now()))
 		tools.Store(1)
 		calls := 0
-		go new(Daemon).runIdleWatchdog(ctx, 10*time.Minute, time.Minute, &last, tools.Load, &fired, &threshold, cancel, make(chan agent.Message), func() bool { calls++; cancel(); return true }, nil, slog.Default())
+		go new(Daemon).runIdleWatchdog(ctx, idleWatchdogConfig{Window: 10 * time.Minute, ToolWindow: time.Minute}, time.Duration(last.Load()), &last, tools.Load, &fired, new(atomic.Int32), &threshold, cancel, make(chan agent.Message), func() bool { calls++; cancel(); return true }, nil, slog.Default())
 		synctest.Wait()
 		time.Sleep(time.Minute)
 		synctest.Wait()
@@ -154,7 +154,7 @@ func TestBackgroundToolWatchdogNaturalExitRace(t *testing.T) {
 		var fired atomic.Bool
 		last.Store(int64(awakeclock.Now()))
 		tools.Store(1)
-		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, &last, tools.Load, &fired, &threshold, cancel, make(chan agent.Message), func() bool {
+		go new(Daemon).runIdleWatchdog(ctx, idleWatchdogConfig{Window: time.Minute, ToolWindow: time.Minute}, time.Duration(last.Load()), &last, tools.Load, &fired, new(atomic.Int32), &threshold, cancel, make(chan agent.Message), func() bool {
 			tools.Store(0)
 			last.Store(int64(awakeclock.Now()))
 			return false
@@ -185,7 +185,7 @@ func TestBackgroundToolWatchdogFreshActivityDuringRevalidation(t *testing.T) {
 			}
 			return 1
 		}
-		go new(Daemon).runIdleWatchdog(ctx, time.Minute, time.Minute, &last, toolState, &fired, &threshold, cancel, make(chan agent.Message), func() bool {
+		go new(Daemon).runIdleWatchdog(ctx, idleWatchdogConfig{Window: time.Minute, ToolWindow: time.Minute}, time.Duration(last.Load()), &last, toolState, &fired, new(atomic.Int32), &threshold, cancel, make(chan agent.Message), func() bool {
 			refreshAtBoundary = true
 			return false
 		}, nil, slog.Default())

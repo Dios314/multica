@@ -760,6 +760,9 @@ type Daemon struct {
 	// Sticky for this process: a finished task can leave independent processes
 	// behind even after activeTasks reaches zero.
 	cleanupUnconfirmed atomic.Bool
+	// terminalHandoffBudget overrides terminalResultHandoffBudget in tests;
+	// zero uses the production constant.
+	terminalHandoffBudget time.Duration
 	// runningTasks counts live provider execution sessions, beginning only after
 	// backend.Execute returns. It can briefly lag the server-side running state,
 	// which starts during preparation before provider launch. resourceWaitTasks
@@ -9710,10 +9713,21 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		taskModelSelection{Model: model, ThinkingLevel: thinkingLevel, ServiceTier: serviceTier}, taskLog)
 	model, thinkingLevel, serviceTier = selection.Model, selection.ThinkingLevel, selection.ServiceTier
 
-	var idleWatchdogTimeout time.Duration
-	if provider == "opencode" || provider == "codearts" {
-		idleWatchdogTimeout = d.cfg.OpenCodeIdleWatchdog
-	}
+	// Resolve the provider's liveness policy here, where the provider is
+	// known; executeAndDrain only sees the backend. The profile carries the
+	// daemon-wide budgets after provider narrowing, including Pi/DSH's shorter
+	// no-progress budget and the no-probe fallback a session without a Probe
+	// uses.
+	livenessProfile := agent.LivenessProfileFor(provider, agent.LivenessOptions{
+		FirstEvent:       d.cfg.AgentFirstEvent,
+		Silent:           d.cfg.AgentIdleWatchdog,
+		NoProgressSilent: d.cfg.AgentNoProgressSilence,
+		OpenCodeSilent:   d.cfg.OpenCodeIdleWatchdog,
+		Tool:             d.cfg.AgentToolWatchdog,
+		ShortTool:        d.cfg.AgentShortToolWatchdog,
+		ProbeInterval:    d.cfg.AgentProbeInterval,
+		ProbeFailures:    d.cfg.AgentProbeFailures,
+	})
 	execOpts := agent.ExecOptions{
 		SkillInvocation:            skillInvocation,
 		EnableTaskSupplement:       taskSupplementNegotiated,
@@ -9725,7 +9739,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		Timeout:                    d.cfg.AgentTimeout,
 		SemanticInactivityTimeout:  d.cfg.CodexSemanticInactivityTimeout,
 		FirstTurnNoProgressTimeout: d.cfg.CodexFirstTurnNoProgressTimeout,
-		IdleWatchdogTimeout:        idleWatchdogTimeout,
+		Liveness:                   livenessProfile,
 		HandshakeTimeout:           d.cfg.CodexHandshakeTimeout,
 		TurnInterruptTimeout:       d.cfg.CodexTurnInterruptTimeout,
 		ThreadHandshakeTimeout:     d.cfg.CodexThreadHandshakeTimeout,
@@ -9827,7 +9841,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		"inline_system_prompt", execOpts.SystemPrompt != "",
 		"resume_session", execOpts.ResumeSessionID != "",
 		"timeout", execOpts.Timeout,
-		"idle_watchdog_override", execOpts.IdleWatchdogTimeout,
+		"idle_watchdog", livenessProfile.Silent,
+		"no_probe_silence", livenessProfile.NoProbeSilent,
 	)
 
 	// MUL-9013: record what this run is being handed, before it starts, so a
@@ -9925,7 +9940,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if !result.ResumeRejectedTransient {
 			retiredSessionID = task.PriorSessionID
 		}
-		taskLog.Warn("session resume failed, retrying with fresh session", "error", result.Error)
+		taskLog.Warn("session resume failed, retrying with fresh session",
+			"reason", "resume_fallback",
+			"error", result.Error,
+		)
 
 		// Rebuild cold-session context before the single retry. The prior
 		// provider transcript is gone (missing, account-mismatched, or —
@@ -10163,12 +10181,16 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			FailureReason: failureReason,
 			Usage:         usageEntries,
 		}, nil
-	case "idle_watchdog":
-		// The idle watchdog force-stopped the run because the backend
-		// went silent (e.g. claude blocked on a tool call against a
-		// frozen child process). Route through the blocked path with a
-		// dedicated failure_reason so the run leaves "running" state and
-		// operators can tell idle-stop apart from a real timeout.
+	case taskfailure.ReasonIdleWatchdog.String(), taskfailure.ReasonProbeTimeout.String(),
+		taskfailure.ReasonToolWatchdog.String(), taskfailure.ReasonTerminalHandoffTimeout.String():
+		// The liveness watchdog force-stopped the run. The status is already
+		// the stable reason code: idle_watchdog (silence or no first event),
+		// probe_timeout (the runtime stopped answering its control protocol),
+		// tool_watchdog (a tool call never returned), or
+		// terminal_handoff_timeout (it advertised a terminal boundary but
+		// never delivered the result). Route through blocked with that code so
+		// the run leaves "running" state and operators can tell the classes
+		// apart.
 		comment := result.Error
 		if comment == "" {
 			comment = idleWatchdogReason(d.cfg.AgentIdleWatchdog)
@@ -10179,7 +10201,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			SessionID:     result.SessionID,
 			WorkDir:       env.WorkDir,
 			EnvRoot:       env.RootDir,
-			FailureReason: "idle_watchdog",
+			FailureReason: result.Status,
 			Usage:         usageEntries,
 		}, nil
 	case "cancelled":
@@ -10726,16 +10748,41 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// AgentToolWatchdog budget instead of treating that silence as a hang.
 	var inFlightTools atomic.Int32
 	var idleWatchdogFired atomic.Bool
+	// watchdogVerdict carries the exact liveness failure class out of the
+	// watchdog: plain silence/first-event absence (idle_watchdog) or a runtime
+	// that stopped answering its protocol probe (probe_timeout). It is stored
+	// before fired, so a reader that observes fired also observes the verdict.
+	var watchdogVerdict atomic.Int32
 	// idleWatchdogThreshold records (as nanos) which silence budget actually
-	// tripped the watchdog — the idle window or the larger in-flight-tool
-	// window — so the failure message reports the real duration.
-	idleWindow := d.cfg.AgentIdleWatchdog
-	// A provider may opt into a shorter per-run no-message budget. The global
-	// zero remains authoritative so MULTICA_AGENT_IDLE_WATCHDOG=0 still disables
-	// the entire watchdog suite. Tool calls continue to use AgentToolWatchdog.
-	if idleWindow > 0 && opts.IdleWatchdogTimeout > 0 && opts.IdleWatchdogTimeout < idleWindow {
-		idleWindow = opts.IdleWatchdogTimeout
+	// tripped the watchdog — the idle window, the larger in-flight-tool
+	// window, or the first-event/probe budget — so the failure message reports
+	// the real duration.
+	//
+	// The task runner resolves the provider's policy before Execute. Callers
+	// that construct ExecOptions directly (tests, non-daemon callers) leave it
+	// zero and keep the daemon-wide budgets.
+	liveness := opts.Liveness
+	if liveness.Silent <= 0 {
+		liveness = agent.LivenessProfileFor("", agent.LivenessOptions{
+			Silent: d.cfg.AgentIdleWatchdog,
+			Tool:   d.cfg.AgentToolWatchdog,
+		})
 	}
+	// The daemon-wide window is the ceiling for any resolved profile; the
+	// registry only narrows, and this clamp keeps a hand-built profile from
+	// extending it. MULTICA_AGENT_IDLE_WATCHDOG=0 still disables the suite.
+	if d.cfg.AgentIdleWatchdog > 0 {
+		if liveness.Silent <= 0 || liveness.Silent > d.cfg.AgentIdleWatchdog {
+			liveness.Silent = d.cfg.AgentIdleWatchdog
+		}
+	} else {
+		liveness = agent.LivenessProfile{}
+	}
+	probeActive := session.Probe != nil && liveness.ProbeInterval > 0 && liveness.ProbeFailures > 0
+	// A provider may opt into a shorter per-run no-progress budget. The global
+	// zero remains authoritative so MULTICA_AGENT_IDLE_WATCHDOG=0 still disables
+	// the entire watchdog suite. Tool calls continue to use the tool budget.
+	idleWindow := liveness.EffectiveSilent(probeActive)
 	var idleWatchdogThreshold atomic.Int64
 	idleWatchdogThreshold.Store(int64(idleWindow))
 	watchdogToolCount := inFlightTools.Load
@@ -10767,8 +10814,26 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	watchdogCtx, stopWatchdog := context.WithCancel(agentCtx)
 	defer stopWatchdog()
 	if idleWindow > 0 {
-		taskLog.Debug("idle watchdog armed", "window", idleWindow)
-		go d.runIdleWatchdog(watchdogCtx, idleWindow, d.cfg.AgentToolWatchdog, &lastActivityAt, watchdogToolCount, &idleWatchdogFired, &idleWatchdogThreshold, agentCancel, session.Messages, session.InterruptBackgroundTools, terminalObserved, taskLog)
+		watchdogConfig := idleWatchdogConfig{
+			Window:        idleWindow,
+			ToolWindow:    liveness.Tool,
+			FirstEvent:    liveness.FirstEvent,
+			ProbeInterval: liveness.ProbeInterval,
+			ProbeFailures: liveness.ProbeFailures,
+			Probe:         session.Probe,
+		}
+		if !probeActive {
+			watchdogConfig.Probe = nil
+		}
+		watchdogStart := time.Duration(lastActivityAt.Load())
+		taskLog.Debug("idle watchdog armed",
+			"window", idleWindow,
+			"first_event", watchdogConfig.FirstEvent,
+			"probe_interval", watchdogConfig.ProbeInterval,
+			"probe_failures", watchdogConfig.ProbeFailures,
+			"probe", watchdogConfig.Probe != nil,
+		)
+		go d.runIdleWatchdog(watchdogCtx, watchdogConfig, watchdogStart, &lastActivityAt, watchdogToolCount, &idleWatchdogFired, &watchdogVerdict, &idleWatchdogThreshold, agentCancel, session.Messages, session.InterruptBackgroundTools, terminalObserved, taskLog)
 	}
 
 	// drainFinished closes after the drain goroutine has flushed the last
@@ -11076,6 +11141,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 	// delivered non-authoritative result is still returned to the idle-watchdog
 	// caller for re-tagging; ordinary upstream cancellation deliberately ignores
 	// it and keeps the existing generic cancelled disposition.
+	handoffBudget := terminalResultHandoffBudget
+	if d.terminalHandoffBudget > 0 {
+		handoffBudget = d.terminalHandoffBudget
+	}
 	awaitTerminalResult := func(trigger string) (result agent.Result, delivered, authoritative bool) {
 		if !handsOverTerminal {
 			return agent.Result{}, false, false
@@ -11084,13 +11153,13 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			// Keep this event stable: besides operator diagnostics, the terminal
 			// race regression uses it as the hand-off linearization probe.
 			taskLog.Info("idle watchdog fired; waiting for the backend to hand over its result",
-				"budget", terminalResultHandoffBudget.String())
+				"budget", handoffBudget.String())
 		} else {
 			taskLog.Info("waiting for the backend to hand over its result after cancellation",
 				"trigger", trigger,
-				"budget", terminalResultHandoffBudget.String())
+				"budget", handoffBudget.String())
 		}
-		timer := time.NewTimer(terminalResultHandoffBudget)
+		timer := time.NewTimer(handoffBudget)
 		defer timer.Stop()
 		select {
 		case result, ok := <-session.Result:
@@ -11101,11 +11170,12 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		case <-timer.C:
 			if trigger == "idle_watchdog" {
 				taskLog.Warn("backend did not hand over a result within the budget; classifying by liveness",
-					"budget", terminalResultHandoffBudget.String())
+					"reason", taskfailure.ReasonTerminalHandoffTimeout.String(),
+					"budget", handoffBudget.String())
 			} else {
 				taskLog.Warn("backend did not hand over a result within the budget; classifying by cancellation trigger",
 					"trigger", trigger,
-					"budget", terminalResultHandoffBudget.String())
+					"budget", handoffBudget.String())
 			}
 			return agent.Result{}, false, false
 		}
@@ -11115,6 +11185,27 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			Status: "cleanup_unconfirmed",
 			Error:  "Runtime did not confirm process cleanup; background processes may still be running. Check them before manually rerunning this task.",
 		}, toolCount.Load(), nil
+	}
+	// The watchdog's verdict decides which dedicated failure_reason the
+	// disposition carries; a probe failure is not the same defect as silence.
+	livenessStatus := func() string {
+		switch watchdogVerdict.Load() {
+		case int32(watchdogVerdictProbe):
+			return taskfailure.ReasonProbeTimeout.String()
+		case int32(watchdogVerdictTool):
+			return taskfailure.ReasonToolWatchdog.String()
+		}
+		return taskfailure.ReasonIdleWatchdog.String()
+	}
+	livenessReason := func() string {
+		threshold := time.Duration(idleWatchdogThreshold.Load())
+		switch watchdogVerdict.Load() {
+		case int32(watchdogVerdictProbe):
+			return probeTimeoutReason(threshold)
+		case int32(watchdogVerdictTool):
+			return toolWatchdogReason(threshold)
+		}
+		return idleWatchdogReason(threshold)
 	}
 
 	select {
@@ -11133,9 +11224,9 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			// Re-tag it as "idle_watchdog" so runTask routes the
 			// disposition through a dedicated failure_reason, not the
 			// generic "agent_error" bucket the aborted path falls into.
-			result.Status = "idle_watchdog"
+			result.Status = livenessStatus()
 			if result.Error == "" {
-				result.Error = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
+				result.Error = livenessReason()
 			}
 		}
 		return result, toolCount.Load(), nil
@@ -11174,18 +11265,30 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				// SIGKILL we delivered via agentCancel into Status="aborted".
 				// Re-tag it so runTask routes the disposition through the
 				// dedicated liveness failure_reason.
-				result.Status = "idle_watchdog"
+				result.Status = livenessStatus()
 				if result.Error == "" {
-					result.Error = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
+					result.Error = livenessReason()
 				}
 				return result, toolCount.Load(), nil
 			}
 			if session.CleanupRequired {
 				return cleanupUnconfirmed()
 			}
+			// A backend that advertises a terminal boundary but does not deliver
+			// its result within the hand-off budget is a distinct failure: the
+			// runtime read (or should have read) an outcome, then failed to hand
+			// it over. A backend without the boundary was already covered by the
+			// liveness verdict that stopped the run.
+			if handsOverTerminal {
+				return agent.Result{
+					Status: taskfailure.ReasonTerminalHandoffTimeout.String(),
+					Error: fmt.Sprintf("backend did not hand over its terminal result within %s after the idle watchdog force-stopped it",
+						handoffBudget),
+				}, toolCount.Load(), nil
+			}
 			return agent.Result{
-				Status: "idle_watchdog",
-				Error:  idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load())),
+				Status: livenessStatus(),
+				Error:  livenessReason(),
 			}, toolCount.Load(), nil
 		}
 		// Distinguish external cancellation (e.g. server-initiated cancel
@@ -11244,6 +11347,21 @@ func idleWatchdogReason(window time.Duration) string {
 	return fmt.Sprintf("agent produced no new messages for %s and message queue was empty; force-stopped by idle watchdog", window)
 }
 
+// probeTimeoutReason formats the human-facing explanation for a probe_timeout
+// disposition. It names the failed probe budget, which is what actually
+// expired, rather than the much longer silence window behind it.
+func probeTimeoutReason(window time.Duration) string {
+	return fmt.Sprintf("agent runtime stopped answering liveness probes for %s; force-stopped by idle watchdog", window)
+}
+
+// toolWatchdogReason formats the human-facing explanation for a tool_watchdog
+// disposition: one tool call stayed in flight past its budget while the agent
+// produced no other event, which no probe can see because the control loop
+// may still be answering.
+func toolWatchdogReason(window time.Duration) string {
+	return fmt.Sprintf("a tool call stayed in flight for %s with no result; force-stopped by tool watchdog", window)
+}
+
 // idleWatchdogTickInterval picks how often the idle watchdog re-checks the
 // silence budget. Half the window is the base rate, capped at
 // idleWatchdogMaxTick so a run is force-stopped within window + tick rather
@@ -11266,67 +11384,226 @@ func idleWatchdogTickInterval(window time.Duration) time.Duration {
 	return interval
 }
 
+// watchdogVerdict is the liveness failure class the watchdog decided on.
+// It crosses the watchdog goroutine boundary in an atomic.Int32 next to the
+// fired flag, so the result actually reports the budget that expired.
+type watchdogVerdict int32
+
+const (
+	watchdogVerdictIdle  watchdogVerdict = 1
+	watchdogVerdictProbe watchdogVerdict = 2
+	// watchdogVerdictTool marks a run force-stopped because a tool call never
+	// came back while it was in flight. The runtime may be answering probes
+	// normally — the stuck tool is the failure, not the control loop.
+	watchdogVerdictTool watchdogVerdict = 3
+)
+
+// idleWatchdogConfig is the resolved liveness policy for one execution.
+// Window must be positive; the daemon only arms the watchdog when it is.
+type idleWatchdogConfig struct {
+	Window        time.Duration
+	ToolWindow    time.Duration
+	FirstEvent    time.Duration
+	ProbeInterval time.Duration
+	ProbeFailures int
+	Probe         agent.ProbeFunc
+}
+
+// probeCallBudget bounds one protocol probe. It is deliberately shorter than
+// the probe interval so a hung probe cannot postpone the next liveness check
+// by a whole interval.
+func probeCallBudget(interval time.Duration) time.Duration {
+	budget := interval / 2
+	if budget <= 0 || budget > 30*time.Second {
+		budget = 30 * time.Second
+	}
+	return budget
+}
+
 // runIdleWatchdog ticks until either agentCtx is cancelled or the backend has
 // been silent past the applicable budget. On firing, it records the tripped
-// threshold, sets fired, and calls cancel, which propagates to the agent
-// subprocess (via the ctx passed to backend.Execute) and to drainCtx. The
-// silence budget depends on whether a tool call is in flight:
+// threshold and verdict, sets fired, and calls cancel, which propagates to the
+// agent subprocess (via the ctx passed to backend.Execute) and to drainCtx.
+// Three separate budgets can fire it:
 //
-//  1. No tool in flight — a silent backend is a hang after `window`.
-//  2. A tool in flight (tool_use with no matching tool_result yet) —
-//     `toolWindow` applies instead. It defaults to `window`, so the two are
-//     normally identical and this branch only changes which duration the
-//     failure message reports; an operator who deliberately sets
-//     MULTICA_AGENT_TOOL_WATCHDOG higher buys long tools extra room, and
-//     toolWindow <= 0 keeps the historical behavior of never force-stopping
-//     while a tool is in flight. Without this in-flight budget a backend that
-//     emits tool_use and never the matching tool_result would run forever now
-//     that there is no wall-clock cap (MUL-3064).
+//  1. First event — no message within FirstEvent of the run starting. A
+//     runtime that never begins producing is wedged regardless of what its
+//     probes answer, so the probe loop cannot cover this case.
+//  2. Probe failures — no tool in flight, silence past ProbeInterval, and
+//     ProbeFailures consecutive failed probes. This gives a runtime whose
+//     control loop stopped answering an earlier, sharper verdict than the
+//     no-progress budget. A successful probe resets the failure count: one
+//     answered check is never evidence of a wedge.
+//  3. No progress / generic silence — no tool in flight and no message for
+//     Window. This applies with or without a probe: a runtime can answer
+//     every probe and still be stuck, because a deadlocked loop waiting on an
+//     event that will never arrive emits nothing while get_state succeeds.
+//     Progress is measured by events, not by process or protocol liveness.
+//     With a tool in flight (tool_use with no matching tool_result yet)
+//     ToolWindow applies instead; it defaults to Window, and ToolWindow <= 0
+//     keeps the historical behavior of never force-stopping while a tool is
+//     in flight. Without this in-flight budget a backend that emits tool_use
+//     and never the matching tool_result would run forever now that there is
+//     no wall-clock cap (MUL-3064).
 //
-// In both cases the watchdog also requires the session.Messages buffer to be
+// In every case the watchdog also requires the session.Messages buffer to be
 // empty — a buffered-but-undrained message means the drain loop is behind, not
 // the backend.
 //
-// Polling rate comes from idleWatchdogTickInterval, so a run is force-stopped
-// somewhere between its budget and budget + tick, never earlier.
+// Polling rate comes from idleWatchdogTickInterval, narrowed by the first-event
+// and probe budgets, so a run is force-stopped somewhere between its budget and
+// budget + tick, never earlier.
 //
 // Budgets are measured on awakeclock, so they count only time the host was
 // awake. lastActivityAt and every native tool timestamp are awakeclock
 // readings. A laptop that sleeps through a run resumes with its silence
 // exactly where it was before the lid closed (GitHub #9024).
-func (d *Daemon) runIdleWatchdog(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger) {
-	d.runIdleWatchdogWithClock(agentCtx, window, toolWindow, lastActivityAt, inFlightTools, fired, firedThreshold, cancel, messages, interruptBackground, terminalObserved, taskLog, awakeclock.Now)
+func (d *Daemon) runIdleWatchdog(agentCtx context.Context, cfg idleWatchdogConfig, startedAt time.Duration, lastActivityAt *atomic.Int64, inFlightTools func() int32, fired *atomic.Bool, verdict *atomic.Int32, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger) {
+	d.runIdleWatchdogWithClock(agentCtx, cfg, startedAt, lastActivityAt, inFlightTools, fired, verdict, firedThreshold, cancel, messages, interruptBackground, terminalObserved, taskLog, awakeclock.Now)
 }
 
 // runIdleWatchdogWithClock is runIdleWatchdog with the awake clock injected,
 // so tests can simulate a host suspend: wall time that passes while the
 // awake reading stands still.
-func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, toolWindow time.Duration, lastActivityAt *atomic.Int64, inFlightTools func() int32, fired *atomic.Bool, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger, awakeNow func() time.Duration) {
-	tickWindow := window
-	if toolWindow > 0 && toolWindow < tickWindow {
-		tickWindow = toolWindow
+func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, cfg idleWatchdogConfig, startedAt time.Duration, lastActivityAt *atomic.Int64, inFlightTools func() int32, fired *atomic.Bool, verdict *atomic.Int32, firedThreshold *atomic.Int64, cancel context.CancelFunc, messages <-chan agent.Message, interruptBackground func() bool, terminalObserved func() bool, taskLog *slog.Logger, awakeNow func() time.Duration) {
+	probesEnabled := cfg.Probe != nil && cfg.ProbeInterval > 0 && cfg.ProbeFailures > 0
+	tickWindow := cfg.Window
+	if cfg.ToolWindow > 0 && cfg.ToolWindow < tickWindow {
+		tickWindow = cfg.ToolWindow
 	}
-	ticker := time.NewTicker(idleWatchdogTickInterval(tickWindow))
+	tick := idleWatchdogTickInterval(tickWindow)
+	if cfg.FirstEvent > 0 {
+		if firstTick := idleWatchdogTickInterval(cfg.FirstEvent); firstTick < tick {
+			tick = firstTick
+		}
+	}
+	if probesEnabled && cfg.ProbeInterval < tick {
+		tick = cfg.ProbeInterval
+	}
+	ticker := time.NewTicker(tick)
 	defer ticker.Stop()
+	firstEventSeen := false
+	probeFailures := 0
+	fire := func(v watchdogVerdict, threshold, idleFor time.Duration, toolInFlight bool, extra ...any) {
+		reason := taskfailure.ReasonIdleWatchdog.String()
+		switch v {
+		case watchdogVerdictProbe:
+			reason = taskfailure.ReasonProbeTimeout.String()
+		case watchdogVerdictTool:
+			reason = taskfailure.ReasonToolWatchdog.String()
+		}
+		args := []any{
+			"reason", reason,
+			"idle_for", idleFor.Round(time.Second).String(),
+			"threshold", threshold.String(),
+			"tool_in_flight", toolInFlight,
+		}
+		args = append(args, extra...)
+		switch v {
+		case watchdogVerdictProbe:
+			taskLog.Warn("idle watchdog firing: liveness probes failed, force-stopping run", args...)
+		case watchdogVerdictTool:
+			taskLog.Warn("tool watchdog firing: a tool call stayed in flight, force-stopping run", args...)
+		default:
+			taskLog.Warn("idle watchdog firing: no agent activity, force-stopping run", args...)
+		}
+		firedThreshold.Store(int64(threshold))
+		verdict.Store(int32(v))
+		fired.Store(true)
+		cancel()
+	}
 	for {
 		select {
 		case <-agentCtx.Done():
 			return
 		case <-ticker.C:
-			// Pick the silence budget. A tool in flight is expected to be
-			// silent (a long build/install/test emits nothing between
-			// tool_use and tool_result), so it gets the larger toolWindow;
-			// toolWindow <= 0 disables the in-flight bound entirely.
-			threshold := window
+			now := awakeNow()
+			last := lastActivityAt.Load()
+			idleFor := now - time.Duration(last)
 			toolInFlight := inFlightTools() > 0
-			if toolInFlight {
-				if toolWindow <= 0 {
+			if !firstEventSeen && (time.Duration(last) != startedAt || toolInFlight || len(messages) > 0) {
+				firstEventSeen = true
+			}
+			// A runtime that never starts producing is wedged even if its
+			// probes answer, so this deadline is checked before the silence
+			// budgets. A tool in flight counts as having started.
+			if cfg.FirstEvent > 0 && !firstEventSeen && now-startedAt >= cfg.FirstEvent {
+				if len(messages) > 0 || agentCtx.Err() != nil {
 					continue
 				}
-				threshold = toolWindow
+				if terminalObserved != nil && terminalObserved() {
+					return
+				}
+				fire(watchdogVerdictIdle, cfg.FirstEvent, now-startedAt, false, "phase", "first_event")
+				return
 			}
-			last := lastActivityAt.Load()
-			idleFor := awakeNow() - time.Duration(last)
+			if !toolInFlight && probesEnabled {
+				// A buffered-but-undrained message means the drain loop is
+				// behind, not the backend. Wait one more tick rather than
+				// probing or killing a backend that is still producing output.
+				if len(messages) > 0 {
+					continue
+				}
+				if agentCtx.Err() != nil {
+					return
+				}
+				if terminalObserved != nil && terminalObserved() {
+					return
+				}
+				// Progress is a dimension the probe cannot see. A probe answers
+				// whether the runtime's protocol loop is responsive; it cannot
+				// detect a loop that deadlocks waiting for an event that will
+				// never arrive (a tool_result that cannot be matched, a subagent
+				// state clash) — get_state keeps succeeding while no message is
+				// ever produced again. With no tool in flight, silence past the
+				// window is that deadlock, so the no-progress budget outranks a
+				// successful probe. Tool-in-flight time is measured separately
+				// by ToolWindow.
+				if idleFor >= cfg.Window {
+					fire(watchdogVerdictIdle, cfg.Window, idleFor, false, "phase", "no_progress")
+					return
+				}
+				if idleFor < cfg.ProbeInterval {
+					continue
+				}
+				probeCtx, probeCancel := context.WithTimeout(agentCtx, probeCallBudget(cfg.ProbeInterval))
+				err := cfg.Probe(probeCtx)
+				probeCancel()
+				if agentCtx.Err() != nil {
+					return
+				}
+				if err == nil {
+					probeFailures = 0
+					taskLog.Debug("agent liveness probe succeeded",
+						"silent_for", idleFor.Round(time.Second).String())
+					continue
+				}
+				probeFailures++
+				taskLog.Warn("agent liveness probe failed",
+					"reason", taskfailure.ReasonProbeTimeout.String(),
+					"failures", probeFailures,
+					"required", cfg.ProbeFailures,
+					"silent_for", idleFor.Round(time.Second).String(),
+					"error", err,
+				)
+				if probeFailures < cfg.ProbeFailures {
+					continue
+				}
+				fire(watchdogVerdictProbe, cfg.ProbeInterval*time.Duration(cfg.ProbeFailures), idleFor, false,
+					"failures", probeFailures)
+				return
+			}
+			// Pick the silence budget. A tool in flight is expected to be
+			// silent (a long build/install/test emits nothing between
+			// tool_use and tool_result), so it gets the larger ToolWindow;
+			// ToolWindow <= 0 disables the in-flight bound entirely.
+			threshold := cfg.Window
+			if toolInFlight {
+				if cfg.ToolWindow <= 0 {
+					continue
+				}
+				threshold = cfg.ToolWindow
+			}
 			if idleFor < threshold {
 				continue
 			}
@@ -11371,15 +11648,15 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			if terminalObserved != nil && terminalObserved() {
 				return
 			}
+			// A tool that never returned is its own failure class: the run may
+			// still be answering probes and emitting nothing, so idle_watchdog
+			// would name the wrong defect.
+			verdict := watchdogVerdictIdle
+			if toolInFlight {
+				verdict = watchdogVerdictTool
+			}
 			// No "task" field here: taskLog already carries the full id.
-			taskLog.Warn("idle watchdog firing: no agent activity, force-stopping run",
-				"idle_for", idleFor.Round(time.Second).String(),
-				"threshold", threshold.String(),
-				"tool_in_flight", toolInFlight,
-			)
-			firedThreshold.Store(int64(threshold))
-			fired.Store(true)
-			cancel()
+			fire(verdict, threshold, idleFor, toolInFlight)
 			return
 		}
 	}

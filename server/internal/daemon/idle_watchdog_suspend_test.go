@@ -171,7 +171,7 @@ func runSuspendScenario(t *testing.T, sc suspendScenario, c *hostClock, now func
 		}
 		return sc.tools
 	}
-	go new(Daemon).runIdleWatchdogWithClock(ctx, sc.window, sc.window, &last, tools, &probe.Bool, &threshold,
+	go new(Daemon).runIdleWatchdogWithClock(ctx, idleWatchdogConfig{Window: sc.window, ToolWindow: sc.window}, time.Duration(last.Load()), &last, tools, &probe.Bool, new(atomic.Int32), &threshold,
 		cancel, make(chan agent.Message), nil, nil, slog.Default(), now)
 	synctest.Wait()
 	return probe, &threshold

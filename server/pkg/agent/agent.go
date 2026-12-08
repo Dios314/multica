@@ -58,12 +58,11 @@ type ExecOptions struct {
 	// a running turn gone quiet?"), so the two move independently. Currently
 	// honoured by the codex backend (GH #3262).
 	FirstTurnNoProgressTimeout time.Duration
-	// IdleWatchdogTimeout optionally narrows the daemon's generic no-message
-	// watchdog for this execution. Zero keeps the daemon-wide window, and a
-	// value above that window cannot extend the global safety bound. The
-	// daemon-wide zero still disables the watchdog entirely, and an in-flight
-	// tool continues to use the separate tool watchdog budget.
-	IdleWatchdogTimeout time.Duration
+	// Liveness is the watchdog policy the daemon resolved for this
+	// execution's provider (see LivenessProfileFor). A zero value tells the
+	// daemon to keep its daemon-wide defaults, which is what tests and
+	// non-daemon callers get. Backends must not read it.
+	Liveness LivenessProfile
 	// HandshakeTimeout bounds startup RPCs for providers with a long-lived
 	// protocol transport, including Codex app-server and Claude SDK hooks;
 	// zero uses the provider default rather than disabling the bound.
@@ -264,6 +263,20 @@ type Session struct {
 	// the read reliable instead of a race: delivering the result establishes
 	// the happens-before, and no flag read has to win a timing window.
 	TerminalObserved func() bool
+	// Probe checks that the backend's control protocol still answers while the
+	// run is silent. The daemon calls it on the idle watchdog's probe schedule;
+	// a nil error means the runtime answered, any other error counts as one
+	// failed probe, and enough consecutive failures force-stop the run so a
+	// wedged process cannot hold a runtime slot forever. Nil means the backend
+	// has no in-session probe and the watchdog falls back to process-alive
+	// observation with the provider's shortened silence budget.
+	//
+	// Implementations must be concurrency-safe, must respect ctx, and must not
+	// block indefinitely: the daemon bounds every call and counts a timeout as
+	// a failed probe. A probe is liveness evidence only; it must never emit
+	// transcript messages, change the run's outcome, or be used to deliver
+	// user input.
+	Probe ProbeFunc
 	// Messages streams events as the agent works. The channel is closed
 	// when the agent finishes (before Result is sent).
 	Messages <-chan Message

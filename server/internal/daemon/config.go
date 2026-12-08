@@ -62,7 +62,37 @@ const (
 	// real work short, so this is 2h.
 	//
 	// Set MULTICA_AGENT_IDLE_WATCHDOG=0 to disable the whole watchdog suite.
-	DefaultAgentIdleWatchdog              = 2 * time.Hour
+	DefaultAgentIdleWatchdog = 2 * time.Hour
+	// DefaultAgentFirstEvent bounds how long a run may go without a single
+	// message before the watchdog treats its startup as wedged. Every backend
+	// emits a status or init event as soon as its protocol starts, so five
+	// minutes is already generous. Set MULTICA_AGENT_FIRST_EVENT_TIMEOUT=0 to
+	// disable just this timer.
+	DefaultAgentFirstEvent = 5 * time.Minute
+	// DefaultAgentProbeInterval is the silence after which the watchdog asks a
+	// probe-capable runtime whether it is still alive, and the cadence of the
+	// probes that follow. Consecutive failures (DefaultAgentProbeFailures)
+	// force-stop a wedged runtime well before the daemon-wide silence budget.
+	// A get_state round trip costs well under a millisecond, so the cadence is
+	// short: the dominant old hangs were a wedged event loop and stdout
+	// backpressure, and both show up within a couple of failed probes.
+	DefaultAgentProbeInterval = 30 * time.Second
+	DefaultAgentProbeFailures = 3
+	// DefaultAgentNoProgressSilence bounds how long a Pi or DSH turn may go
+	// without a new message. The daemon-wide idle window is too weak for these
+	// runtimes: a deadlocked agent loop can keep answering its control protocol
+	// while the turn never advances, and Pi print mode and the DSH bridge have
+	// no probe at all. The probe loop still ends an unresponsive runtime
+	// earlier; this budget ends the runs a probe cannot distinguish from slow
+	// work. Other providers keep the daemon-wide window; see
+	// agent.LivenessProfileFor.
+	DefaultAgentNoProgressSilence = 5 * time.Minute
+	// DefaultAgentShortToolWatchdog narrows the in-flight-tool budget for Pi
+	// and DSH. Their protocol keeps answering get_state while an MCP or shell
+	// call never returns, so a tool hang is invisible to both the probe loop
+	// and the silence budget; only this budget catches it. Ten minutes admits
+	// a slow build or test run while staying far below the 2h idle window.
+	DefaultAgentShortToolWatchdog         = 10 * time.Minute
 	DefaultRuntimeName                    = "Local Agent"
 	DefaultWorkspaceBootstrapSyncInterval = 30 * time.Second
 	DefaultWorkspaceLegacySyncInterval    = 5 * time.Minute
@@ -151,6 +181,11 @@ type Config struct {
 	OpenCodeIdleWatchdog        time.Duration // OpenCode-specific no-message window; 0 falls back to AgentIdleWatchdog and values above it cannot extend the global bound
 	AgentIdleWatchdog           time.Duration // force-stop a run when the backend goes silent this long with an empty queue (0 = disabled)
 	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to AgentIdleWatchdog, so operators tune one number unless they deliberately want a wider tool budget
+	AgentFirstEvent             time.Duration // force-stop a run that has not emitted its first message within this window (0 = this timer off; the daemon-wide zero still disables the whole suite)
+	AgentProbeInterval          time.Duration // silence after which a probe-capable runtime is probed, and the cadence of further probes (0 = probe loop off)
+	AgentProbeFailures          int           // consecutive failed probes that force-stop a wedged runtime (0 = never force-stop on probe failure)
+	AgentNoProgressSilence      time.Duration // no-message budget for a Pi/DSH turn that stops advancing; applies with or without a probe and only ever narrows AgentIdleWatchdog
+	AgentShortToolWatchdog      time.Duration // in-flight-tool budget for Pi/DSH; only ever narrows AgentToolWatchdog
 	ClaudeArgs                  []string
 	CodexArgs                   []string
 	CodebuddyArgs               []string
@@ -391,6 +426,30 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	}
 	if overrides.AgentToolWatchdog != nil {
 		agentToolWatchdog = *overrides.AgentToolWatchdog
+	}
+
+	// First-event and probe budgets refine the same liveness suite. They are
+	// resolved per provider in agent.LivenessProfileFor; the daemon-wide zero
+	// above disables all of them together.
+	agentFirstEvent, err := durationFromEnv("MULTICA_AGENT_FIRST_EVENT_TIMEOUT", DefaultAgentFirstEvent)
+	if err != nil {
+		return Config{}, err
+	}
+	agentProbeInterval, err := durationFromEnv("MULTICA_AGENT_PROBE_INTERVAL", DefaultAgentProbeInterval)
+	if err != nil {
+		return Config{}, err
+	}
+	agentProbeFailures, err := intFromEnv("MULTICA_AGENT_PROBE_FAILURES", DefaultAgentProbeFailures)
+	if err != nil {
+		return Config{}, err
+	}
+	agentNoProgressSilence, err := durationFromEnv("MULTICA_AGENT_NO_PROGRESS_SILENCE", DefaultAgentNoProgressSilence)
+	if err != nil {
+		return Config{}, err
+	}
+	agentShortToolWatchdog, err := durationFromEnv("MULTICA_AGENT_SHORT_TOOL_WATCHDOG", DefaultAgentShortToolWatchdog)
+	if err != nil {
+		return Config{}, err
 	}
 
 	// Codex runs a semantic-inactivity timer of its own inside the app-server
@@ -683,6 +742,11 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		OpenCodeIdleWatchdog:            openCodeIdleWatchdog,
 		AgentIdleWatchdog:               agentIdleWatchdog,
 		AgentToolWatchdog:               agentToolWatchdog,
+		AgentFirstEvent:                 agentFirstEvent,
+		AgentProbeInterval:              agentProbeInterval,
+		AgentProbeFailures:              agentProbeFailures,
+		AgentNoProgressSilence:          agentNoProgressSilence,
+		AgentShortToolWatchdog:          agentShortToolWatchdog,
 		ClaudeArgs:                      claudeArgs,
 		CodexArgs:                       codexArgs,
 		CodebuddyArgs:                   codebuddyArgs,
