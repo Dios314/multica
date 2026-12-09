@@ -337,6 +337,40 @@ func TestNoLogMidnightStillRotatesAndCleans(t *testing.T) {
 	}
 }
 
+// TestIdleMidnightTimerRotatesWithoutRecords drives the real midnight timer
+// rather than a Flush: the clock reaches local midnight a few hundred
+// milliseconds into the test, no record is ever enqueued, and the writer must
+// still switch to the new day's file on its own.
+func TestIdleMidnightTimerRotatesWithoutRecords(t *testing.T) {
+	loc := tz
+	now := time.Now().In(loc)
+	midnight := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, loc)
+	base := midnight.Add(-250 * time.Millisecond)
+	started := time.Now()
+	clock := func() time.Time { return base.Add(time.Since(started)) }
+	sink := newMemSink()
+	w, err := New(Config{
+		Dir: t.TempDir(), Location: loc, Now: clock,
+		OpenFile: sink.OpenFile, Health: io.Discard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+
+	want := midnight.Format(FileDateLayout)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if got := w.Stats().ActiveDate; got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("idle midnight never rotated: active_date = %q, want %q", w.Stats().ActiveDate, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestStartupCompensationCleansExpiredArchives(t *testing.T) {
 	dir := t.TempDir()
 	// now = 2026-12-09 00:00 local.
