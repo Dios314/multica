@@ -791,13 +791,7 @@ func TestPiWarmMatrixEscapedToolReported(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read escaped tool pid: %v", err)
 	}
-	defer func() {
-		killWarmPID(escapedPID)
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) && warmPIDAlive(escapedPID) {
-			time.Sleep(20 * time.Millisecond)
-		}
-	}()
+	t.Cleanup(func() { killWarmPID(escapedPID) })
 
 	if turn1.result.Status != "cleanup_unconfirmed" {
 		t.Fatalf("status = %q (error %q), want cleanup_unconfirmed", turn1.result.Status, turn1.result.Error)
@@ -811,5 +805,10 @@ func TestPiWarmMatrixEscapedToolReported(t *testing.T) {
 	if !warmPIDAlive(escapedPID) {
 		t.Fatalf("detached tool pid %d did not survive the run; the escape setup failed", escapedPID)
 	}
-	t.Logf("escaped tool: pid %d survived the group cleanup (known limit), reported as cleanup_unconfirmed in %s", escapedPID, turn1.duration.Round(time.Millisecond))
+
+	// The runtime cannot contain a setsid escape; the test kills it itself and
+	// must prove the final state is clean, not only that the warning fired.
+	killWarmPID(escapedPID)
+	waitWarmPIDGone(t, escapedPID)
+	t.Logf("escaped tool: pid %d survived the group cleanup (known limit), reported as cleanup_unconfirmed in %s; killed and confirmed gone", escapedPID, turn1.duration.Round(time.Millisecond))
 }
