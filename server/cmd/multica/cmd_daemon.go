@@ -255,20 +255,19 @@ func formatUTCOffset(seconds int) string {
 
 // daemonStderrLogPathForProfile is the sink for the foreground daemon's raw
 // stdout/stderr — Go runtime panics, fatal aborts, and any pre-logger output.
-// It is deliberately separate from daemon.log: the foreground daemon owns
-// daemon.log through a rotating writer (newDaemonLogRotator), and letting the
-// child also hold daemon.log open via inherited fds would block rotation's
-// rename on Windows. Because every structured log line already flows through
-// slog into the rotating daemon.log, this file only receives rare crash output
-// and stays near-empty for a healthy daemon.
+// It is deliberately separate from the dated structured log: every slog record
+// is written by the in-process writer, so this file only receives rare crash
+// output and stays near-empty for a healthy daemon. Keeping raw stdio out of
+// the structured files also keeps an inherited handle from an older launcher
+// from pinning today's log file open on Windows.
 func daemonStderrLogPathForProfile(profile string) string {
 	return filepath.Join(daemonDirForProfile(profile), "daemon.err.log")
 }
 
-// Daemon log rotation policy. Defaults keep the active daemon.log small enough
-// to open in an editor while retaining recent history; each is overridable via
-// env so operators can tune retention without a rebuild. Whichever of backups
-// / age is hit first prunes a rotated file.
+// Legacy size-based rotation policy, kept for the persisted config surface and
+// its existing tests. The running daemon no longer logs through this rotator:
+// daemonlog owns date-based rotation and 30-day retention instead. Whichever
+// of backups / age is hit first prunes a rotated file.
 const (
 	defaultDaemonLogMaxSizeMB  = 20 // rotate the active daemon.log once it reaches this size
 	defaultDaemonLogMaxBackups = 5  // how many rotated files to keep
