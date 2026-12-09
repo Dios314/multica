@@ -81,7 +81,7 @@ func TestDaemonLogFollowSwitchesToNextDatedFile(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- tailAndFollow(ctx, day1, 50, true, &out, 5*time.Millisecond) }()
+	go func() { done <- tailAndFollow(ctx, day1, 50, true, &out, 50*time.Millisecond) }()
 
 	waitForFollowOutput(t, &out, "day-one\n")
 
@@ -96,13 +96,31 @@ func TestDaemonLogFollowSwitchesToNextDatedFile(t *testing.T) {
 	f.Close()
 	waitForFollowOutput(t, &out, "day-one-late\n")
 
-	// Midnight creates the next dated file; the follower must switch to it
-	// without a restart even though the old file still exists.
+	// Midnight: the old file still receives its last appends in the same poll
+	// window that creates the next dated file. The follower must print that
+	// tail before it switches, so the line stays visible exactly once and in
+	// day order regardless of whether a poll ran between the two writes.
+	f, err = os.OpenFile(day1, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("day-one-final\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
 	day2 := filepath.Join(dir, "daemon-2026-12-10.log")
 	if err := os.WriteFile(day2, []byte("day-two\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	waitForFollowOutput(t, &out, "day-two\n")
+	got := out.String()
+	finalAt, dayTwoAt := strings.Index(got, "day-one-final\n"), strings.Index(got, "day-two\n")
+	if finalAt < 0 {
+		t.Fatalf("follower lost the previous day's final append; got %q", got)
+	}
+	if finalAt > dayTwoAt {
+		t.Fatalf("previous day's final append printed after the new day; got %q", got)
+	}
 
 	cancel()
 	select {

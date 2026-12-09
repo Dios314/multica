@@ -142,6 +142,13 @@ func tailAndFollow(ctx context.Context, path string, lines int, follow bool, out
 		if next := newerDatedDaemonLog(current); next != current {
 			nf, err := openDaemonLogFollow(next)
 			if err == nil {
+				// Appends to the old file between the last poll and the date
+				// switch belong before the new day; drain them before moving
+				// on so the follower never loses the previous day's tail.
+				if _, err := io.Copy(out, f); err != nil {
+					nf.Close()
+					return err
+				}
 				f.Close()
 				f = nf
 				current = next
