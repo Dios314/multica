@@ -10211,10 +10211,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if !result.ResumeRejectedTransient {
 			retiredSessionID = task.PriorSessionID
 		}
-		taskLog.Warn("session resume failed, retrying with fresh session",
-			"reason", "resume_fallback",
-			"error", result.Error,
-		)
+		logSessionResumeFailure(taskLog, result.Error)
 
 		// Rebuild cold-session context before the single retry. The prior
 		// provider transcript is gone (missing, account-mismatched, or —
@@ -10340,13 +10337,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		"duration", elapsed.String(),
 		"tools", tools,
 	)
-	taskLog.Debug("agent result detail",
-		"status", result.Status,
-		"output_bytes", len(result.Output),
-		"session_id", result.SessionID,
-		"models_with_usage", len(result.Usage),
-		"agent_error", result.Error,
-	)
+	logAgentResultDetail(taskLog, result)
 
 	// Convert agent usage map to task usage entries. Same conversion the live
 	// flush above uses, so both reports write the same rows.
@@ -10928,6 +10919,36 @@ func (d *Daemon) startUsageFlush(ctx context.Context, taskID string, live *atomi
 	})
 }
 
+// logSessionResumeFailure records a resume fallback without the provider's
+// error text: the error can quote the session or the prompt, and the dated log
+// outlives the task. Class, size, stage and the task correlation stay.
+func logSessionResumeFailure(logger *slog.Logger, errText string) {
+	logger.Warn("session resume failed, retrying with fresh session",
+		"reason", "resume_fallback",
+		"error_type", "session_resume",
+		"error_chars", len([]rune(errText)),
+	)
+}
+
+// logAgentResultDetail records the terminal result's shape and, when the run
+// failed, the error's class and size — never result.Error itself, which can
+// carry provider output or prompt text into the dated log.
+func logAgentResultDetail(logger *slog.Logger, result agent.Result) {
+	attrs := []any{
+		"status", result.Status,
+		"output_bytes", len(result.Output),
+		"session_id", result.SessionID,
+		"models_with_usage", len(result.Usage),
+	}
+	if result.Error != "" {
+		attrs = append(attrs,
+			"error_type", "agent_result",
+			"error_chars", len([]rune(result.Error)),
+		)
+	}
+	logger.Debug("agent result detail", attrs...)
+}
+
 // executeAndDrain runs a backend, drains its message stream (forwarding to the
 // server), and waits for the final result. msgSeq numbers the reported task
 // messages and is owned by the caller so a same-task retry continues the
@@ -11359,7 +11380,15 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						flushFirstVisible()
 					}
 				case agent.MessageError:
-					taskLog.Error("agent error", "content", msg.Content)
+					// The error body can quote the provider response or the
+					// prompt; keep the event, its class, size, stream stage and
+					// correlation, never the text.
+					taskLog.Error("agent error",
+						"error_type", "agent_message",
+						"stage", "agent_stream",
+						"content_chars", len([]rune(msg.Content)),
+						"session_id", msg.SessionID,
+					)
 					mu.Lock()
 					sealPendingLocked()
 					s := msgSeq.Add(1)
