@@ -178,6 +178,110 @@ func TestWarmSessionPoolLifecycle(t *testing.T) {
 	}
 }
 
+// TestWarmSessionPoolWallDeadlineSweep covers the backstop for an entry whose
+// monotonic timer is postponed past its wall-clock deadline (a stalled or
+// suspended host): the sweep must evict it on the next tick even though the
+// timer has not fired, and the eviction log must carry the wall margin and lock
+// wait used to attribute future delays.
+func TestWarmSessionPoolWallDeadlineSweep(t *testing.T) {
+	t.Parallel()
+
+	logs := &piWarmTestLog{}
+	pool := NewWarmSessionPool(WarmSessionPoolConfig{
+		IdleTTL:       time.Hour,
+		MaxIdle:       2,
+		Logger:        slog.New(slog.NewTextHandler(logs, nil)),
+		SweepInterval: 20 * time.Millisecond,
+	})
+	defer pool.Close()
+
+	p := newFakeWarmProc("fp-sweep")
+	if !pool.Park("pi", "sweep", p) {
+		t.Fatal("Park returned false")
+	}
+	// Positive control: a wall clock that advances while the monotonic timer
+	// stays parked is exactly the suspend signature.
+	pool.mu.Lock()
+	pool.entries[warmPoolKey{provider: "pi", sessionID: "sweep"}].deadline = wallNow().Add(-time.Second)
+	pool.mu.Unlock()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for p.closed.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("wall-overdue entry was not evicted by the sweep")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := pool.Len(); got != 0 {
+		t.Fatalf("pool.Len() after sweep = %d, want 0", got)
+	}
+	out := logs.String()
+	for _, want := range []string{"warm pool: evicting idle session", "overdue_by=", "lock_wait="} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("eviction log missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// slowCloseWarmProc makes a serialized reclamation visible: each Close sleeps,
+// so N simultaneous expiries closed one after another take N*delay.
+type slowCloseWarmProc struct {
+	*fakeWarmProc
+	delay time.Duration
+}
+
+func (p *slowCloseWarmProc) Close() bool {
+	time.Sleep(p.delay)
+	return p.fakeWarmProc.Close()
+}
+
+// TestWarmSessionPoolSimultaneousExpiryClosesConcurrently pins the bound for
+// many entries expiring at once: the pool must evict them concurrently instead
+// of serializing every Close behind the previous one.
+func TestWarmSessionPoolSimultaneousExpiryClosesConcurrently(t *testing.T) {
+	t.Parallel()
+
+	const (
+		entries = 8
+		delay   = 250 * time.Millisecond
+	)
+	pool := NewWarmSessionPool(WarmSessionPoolConfig{
+		IdleTTL:       100 * time.Millisecond,
+		MaxIdle:       entries,
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		SweepInterval: 20 * time.Millisecond,
+	})
+	defer pool.Close()
+
+	procs := make([]*slowCloseWarmProc, 0, entries)
+	for i := 0; i < entries; i++ {
+		p := &slowCloseWarmProc{fakeWarmProc: newFakeWarmProc("fp-multi"), delay: delay}
+		if !pool.Park("pi", fmt.Sprintf("multi-%d", i), p) {
+			t.Fatalf("Park(%d) returned false", i)
+		}
+		procs = append(procs, p)
+	}
+
+	// Concurrent closes finish in about one delay; serialized closes need
+	// entries*delay. The bound sits well between the two.
+	deadline := time.Now().Add(2*delay + 500*time.Millisecond)
+	for {
+		closed := 0
+		for _, p := range procs {
+			if p.closed.Load() > 0 {
+				closed++
+			}
+		}
+		if closed == entries {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d/%d simultaneous expiries were closed; serialized reclamation is too slow", closed, entries)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestNewWarmSessionPoolFromEnvDisableSwitch(t *testing.T) {
 	t.Setenv(warmPoolEnvEnabled, "0")
 	if pool := NewWarmSessionPoolFromEnv(slog.New(slog.NewTextHandler(io.Discard, nil))); pool != nil {

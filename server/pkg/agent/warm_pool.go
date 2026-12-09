@@ -22,6 +22,12 @@ const (
 	// across all conversations to bound host memory usage.
 	DefaultWarmPoolMaxIdle = 8
 
+	// warmPoolSweepInterval bounds how long an idle entry can outlive its
+	// wall-clock deadline when its timer callback is delayed. Go timers run on
+	// the monotonic clock, which excludes host suspend; the sweep compares wall
+	// deadlines so a paused host cannot postpone eviction after it resumes.
+	warmPoolSweepInterval = time.Second
+
 	warmPoolEnvEnabled = "MULTICA_WARM_POOL"
 	warmPoolEnvIdleTTL = "MULTICA_WARM_POOL_IDLE_TTL"
 	warmPoolEnvMaxIdle = "MULTICA_WARM_POOL_MAX_IDLE"
@@ -42,6 +48,10 @@ type warmPoolEntry struct {
 	key      warmPoolKey
 	proc     warmPoolProcess
 	parkedAt time.Time
+	// deadline is the wall-clock idle deadline. It carries no monotonic
+	// reading on purpose: timers can be postponed by a host suspend or a wall
+	// clock step, while the deadline itself must track wall time.
+	deadline time.Time
 	timer    *time.Timer
 }
 
@@ -50,6 +60,9 @@ type WarmSessionPoolConfig struct {
 	IdleTTL time.Duration
 	MaxIdle int
 	Logger  *slog.Logger
+	// SweepInterval overrides the wall-deadline sweep period. Tests shorten
+	// it; zero uses warmPoolSweepInterval.
+	SweepInterval time.Duration
 }
 
 // WarmSessionPool keeps recently completed Codex app-server, Claude Code, and
@@ -69,13 +82,15 @@ type WarmSessionPoolConfig struct {
 //     0o600 per-session overlay file that is atomically cleared before parking.
 //   - Unhealthy, cancelled, timed-out, or errored turns are never parked.
 type WarmSessionPool struct {
-	idleTTL time.Duration
-	maxIdle int
-	logger  *slog.Logger
+	idleTTL    time.Duration
+	maxIdle    int
+	logger     *slog.Logger
+	sweepEvery time.Duration
 
 	mu      sync.Mutex
 	closed  bool
 	entries map[warmPoolKey]*warmPoolEntry
+	done    chan struct{}
 }
 
 // NewWarmSessionPool creates a new pool with bounded idle TTL and capacity.
@@ -92,13 +107,25 @@ func NewWarmSessionPool(cfg WarmSessionPoolConfig) *WarmSessionPool {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &WarmSessionPool{
-		idleTTL: idleTTL,
-		maxIdle: maxIdle,
-		logger:  logger,
-		entries: make(map[warmPoolKey]*warmPoolEntry),
+	sweepEvery := cfg.SweepInterval
+	if sweepEvery <= 0 {
+		sweepEvery = warmPoolSweepInterval
 	}
+	p := &WarmSessionPool{
+		idleTTL:    idleTTL,
+		maxIdle:    maxIdle,
+		logger:     logger,
+		sweepEvery: sweepEvery,
+		entries:    make(map[warmPoolKey]*warmPoolEntry),
+		done:       make(chan struct{}),
+	}
+	go p.sweepLoop()
+	return p
 }
+
+// wallNow strips the monotonic reading so deadline arithmetic follows wall
+// time even across host suspend and wall-clock steps.
+func wallNow() time.Time { return time.Now().Round(0) }
 
 // NewWarmSessionPoolFromEnv creates a WarmSessionPool configured from daemon
 // environment variables, or returns nil if MULTICA_WARM_POOL explicitly
@@ -218,10 +245,12 @@ func (p *WarmSessionPool) Park(provider, sessionID string, proc warmPoolProcess)
 		toClose = append(toClose, oldest.proc)
 	}
 
+	now := wallNow()
 	entry := &warmPoolEntry{
 		key:      key,
 		proc:     proc,
-		parkedAt: time.Now(),
+		parkedAt: now,
+		deadline: now.Add(p.idleTTL),
 	}
 	entry.timer = time.AfterFunc(p.idleTTL, func() {
 		p.evictExact(key, entry)
@@ -237,6 +266,7 @@ func (p *WarmSessionPool) Park(provider, sessionID string, proc warmPoolProcess)
 }
 
 func (p *WarmSessionPool) evictExact(key warmPoolKey, target *warmPoolEntry) {
+	entered := time.Now()
 	p.mu.Lock()
 	current, ok := p.entries[key]
 	if !ok || current != target {
@@ -245,9 +275,63 @@ func (p *WarmSessionPool) evictExact(key warmPoolKey, target *warmPoolEntry) {
 	}
 	delete(p.entries, key)
 	p.mu.Unlock()
+	p.evict(target, time.Since(entered))
+}
 
-	p.logger.Info("warm pool: evicting idle session", "provider", key.provider, "session_id", key.sessionID)
+// evict logs the eviction with its wall-clock overdue margin and lock wait so a
+// delayed reclamation can be attributed to timers, lock contention, or a
+// stalled host from the log alone.
+func (p *WarmSessionPool) evict(target *warmPoolEntry, lockWait time.Duration) {
+	p.logger.Info("warm pool: evicting idle session",
+		"provider", target.key.provider,
+		"session_id", target.key.sessionID,
+		"overdue_by", wallNow().Sub(target.deadline).Round(time.Millisecond).String(),
+		"lock_wait", lockWait.Round(time.Microsecond).String(),
+	)
 	target.proc.Close()
+}
+
+// sweepLoop backs up the per-entry timers. A host suspend freezes the
+// monotonic clock that time.AfterFunc measures, so on resume a timer can still
+// be far from firing while the wall-clock idle deadline has already passed.
+func (p *WarmSessionPool) sweepLoop() {
+	ticker := time.NewTicker(p.sweepEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-p.done:
+			return
+		case <-ticker.C:
+			p.sweepOverdue()
+		}
+	}
+}
+
+func (p *WarmSessionPool) sweepOverdue() {
+	entered := time.Now()
+	now := wallNow()
+	p.mu.Lock()
+	lockWait := time.Since(entered)
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	var due []*warmPoolEntry
+	for k, e := range p.entries {
+		if !now.Before(e.deadline) {
+			delete(p.entries, k)
+			if e.timer != nil {
+				e.timer.Stop()
+			}
+			due = append(due, e)
+		}
+	}
+	p.mu.Unlock()
+	// Close concurrently so simultaneous expiries do not serialize their
+	// grace windows behind one another.
+	for _, e := range due {
+		go p.evict(e, lockWait)
+	}
 }
 
 // Evict removes and closes any parked process for (provider, sessionID).
@@ -292,6 +376,7 @@ func (p *WarmSessionPool) Close() bool {
 		return true
 	}
 	p.closed = true
+	close(p.done)
 	entries := make([]*warmPoolEntry, 0, len(p.entries))
 	for k, e := range p.entries {
 		delete(p.entries, k)
