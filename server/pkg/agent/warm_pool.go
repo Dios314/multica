@@ -52,10 +52,10 @@ type WarmSessionPoolConfig struct {
 	Logger  *slog.Logger
 }
 
-// WarmSessionPool keeps recently completed Codex app-server and Claude Code
-// processes warm across turns of the same conversation so follow-up turns avoid
-// process spawn, model catalog refresh, MCP initialization, and cold WebSocket
-// handshakes.
+// WarmSessionPool keeps recently completed Codex app-server, Claude Code, and
+// Pi RPC processes warm across turns of the same conversation so follow-up
+// turns avoid process spawn, model catalog refresh, MCP initialization, and
+// cold WebSocket handshakes.
 //
 // Security & isolation invariants:
 //   - Entries are keyed by (provider, sessionID) and verified against a SHA-256

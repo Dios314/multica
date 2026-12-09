@@ -41,6 +41,10 @@ type piBackend struct {
 	terminateGrace time.Duration
 	// Tests inject unsupported kernels per backend without changing global state.
 	cleanupPreflight func() error
+	// warmProbeTimeout bounds the get_state round trip that verifies a parked
+	// warm process before it serves another turn. Production uses
+	// defaultPiWarmProbeTimeout; tests shorten it.
+	warmProbeTimeout time.Duration
 }
 
 var (
@@ -55,6 +59,12 @@ var (
 const defaultPiTurnErrorGrace = 10 * time.Minute
 
 const piExitPipeDrainGrace = 250 * time.Millisecond
+
+// defaultPiWarmProbeTimeout bounds how long a pooled process may take to
+// answer get_state. A pool hit that misses this deadline is evicted rather
+// than reused, because an RPC loop that does not read stdin cannot serve a
+// turn.
+const defaultPiWarmProbeTimeout = 5 * time.Second
 
 // piSettledExitGrace is how long Pi gets to exit after agent_settled before
 // the adapter stops waiting for its process. The run's outcome is already
@@ -454,7 +464,24 @@ func isPiToolNameByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
 }
 
+// Execute dispatches to the warm pooled RPC path when the daemon offers a
+// warm pool and the task negotiated RPC. Every other combination keeps the
+// one-shot path, so a runtime without RPC support degrades to a fresh process
+// per turn.
 func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
+	label := b.providerLabel
+	if label == "" {
+		label = "pi"
+	}
+	if label == "pi" && opts.EnableTaskSupplement && b.cfg.WarmPool != nil {
+		if session, err, handled := b.executeWarm(ctx, prompt, opts); handled {
+			return session, err
+		}
+	}
+	return b.executeDirect(ctx, prompt, opts)
+}
+
+func (b *piBackend) executeDirect(ctx context.Context, prompt string, opts ExecOptions) (*Session, error) {
 	label := b.providerLabel
 	if label == "" {
 		label = "pi"

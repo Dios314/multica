@@ -431,8 +431,8 @@ type Config struct {
 	// launches and CLI probes alike. Backends never read it directly.
 	LaunchPrefix []string
 	// WarmPool optionally enables warm provider process reuse across turns of
-	// the same conversation for supported backends (Codex, Claude Code). Nil
-	// disables pooling and preserves one-process-per-turn behavior.
+	// the same conversation for supported backends (Codex, Claude Code, and Pi
+	// RPC). Nil disables pooling and preserves one-process-per-turn behavior.
 	WarmPool *WarmSessionPool
 }
 

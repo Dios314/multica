@@ -20,8 +20,11 @@ import (
 // post-handler text and announces the full queue before it replies. Pi also
 // dequeues steering by exact message text, so the same match is used here.
 type piSupplementSession struct {
-	stdin    io.WriteCloser
-	writeMu  sync.Mutex
+	stdin io.WriteCloser
+	// writeMu serializes JSONL writes. A warm pooled process shares one
+	// process-level mutex across turns so no two encoders can interleave
+	// frames; a one-shot run owns a private mutex.
+	writeMu  *sync.Mutex
 	sendMu   sync.Mutex
 	mu       sync.Mutex
 	active   bool
@@ -116,7 +119,11 @@ func piUserMessageText(raw json.RawMessage) string {
 }
 
 func newPiSupplementSession(stdin io.WriteCloser) *piSupplementSession {
-	return &piSupplementSession{stdin: stdin, done: make(chan struct{})}
+	return newPiSupplementSessionWithLock(stdin, &sync.Mutex{})
+}
+
+func newPiSupplementSessionWithLock(stdin io.WriteCloser, writeMu *sync.Mutex) *piSupplementSession {
+	return &piSupplementSession{stdin: stdin, writeMu: writeMu, done: make(chan struct{})}
 }
 
 func (s *piSupplementSession) isSettled() bool {
