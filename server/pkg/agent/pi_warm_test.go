@@ -16,21 +16,51 @@ import (
 // tests: get_state probes, prompted runs, and the failure shapes the pool must
 // survive (deaf after settling, hang mid-run, no first event, a tool that never
 // returns, early exit, provider errors with and without retry, garbage stdout,
-// an oversized line, and a detached tool that escapes the process group).
+// an oversized line, and detached tools that escape the process group while
+// ignoring SIGTERM).
+// The pool may run the runtime as init of a PID namespace, where $$ and $! are
+// namespace pids, so every recorded pid is the host pid read from
+// /proc/self/status (falling back to $$ where /proc is unavailable).
 // FAKE_PI_OVERFLOW_BYTES sizes the oversized line from the test so the cap
 // stays tied to agentStreamMaxLineBytes.
 const fakePiWarmScript = `#!/bin/sh
 set -u
 state="${FAKE_PI_STATE:?}"
 mkdir -p "$state"
-echo "$$" >> "$state/launches"
 session=""
 prev=""
 for a in "$@"; do
   if [ "$prev" = "--session" ]; then session="$a"; fi
   prev="$a"
 done
-printf '%s\t%s\n' "$$" "$session" >> "$state/launch-sessions"
+host_pid=
+if [ -r /proc/self/status ]; then
+  while IFS= read -r l; do
+    case $l in
+      *Pid:*) host_pid=${l##*Pid:}; set -- $host_pid; host_pid=$1; break;;
+    esac
+  done < /proc/self/status
+fi
+[ -n "$host_pid" ] || host_pid=$$
+echo "$host_pid" >> "$state/launches"
+printf '%s\t%s\n' "$host_pid" "$session" >> "$state/launch-sessions"
+# Tools record their own host pid. detached_tool leaves the runtime's process
+# group and session (setsid), ignores SIGTERM, and keeps stdout inherited.
+group_tool='hp=
+while IFS= read -r l; do case $l in *Pid:*) hp=${l##*Pid:}; set -- $hp; hp=$1; break;; esac; done < /proc/self/status
+[ -n "$hp" ] || hp=$$
+echo "$hp" > "$FAKE_PI_STATE/tool-pid"
+exec sleep 600'
+detached_tool='hp=
+while IFS= read -r l; do case $l in *Pid:*) hp=${l##*Pid:}; set -- $hp; hp=$1; break;; esac; done < /proc/self/status
+[ -n "$hp" ] || hp=$$
+echo "$hp" > "$FAKE_PI_STATE/tool-pid"
+trap "" TERM
+while :; do sleep 600; done'
+wait_tool_pid() {
+  i=0
+  while [ ! -s "$state/tool-pid" ] && [ "$i" -lt 100 ]; do sleep 0.02; i=$((i+1)); done
+}
 if [ -n "${FAKE_PI_STARTUP_DELAY:-}" ]; then sleep "$FAKE_PI_STARTUP_DELAY"; fi
 turn=0
 mode="${FAKE_PI_MODE:-normal}"
@@ -65,17 +95,37 @@ while IFS= read -r line; do
       printf '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"%s|overlay=%s|static=%s"}}\n' "$msg" "$token" "${MULTICA_TOKEN:-}"
       if [ "$mode" = "hang" ]; then cat >/dev/null; exit 0; fi
       if [ "$mode" = "tool_forever" ]; then
-        sleep 600 >/dev/null 2>&1 &
-        echo $! > "$state/tool-pid"
+        sh -c "$group_tool" >/dev/null 2>&1 &
+        wait_tool_pid
         printf '%s\n' '{"type":"tool_execution_start","toolCallId":"tool-hang","toolName":"never_returns","args":{}}'
         cat >/dev/null
         exit 0
       fi
       if [ "$mode" = "tool_detached_exit" ]; then
-        (setsid sleep 600 & echo $! > "$state/tool-pid") &
-        wait $!
+        # Keep stdout closed here: unlike hold/hang, this mode documents the
+        # ancestry lost before cleanup, not an inherited-pipe stall.
+        setsid sh -c "$detached_tool" >/dev/null 2>&1 &
+        wait_tool_pid
         printf '%s\n' '{"type":"tool_execution_start","toolCallId":"tool-escape","toolName":"detached_sleep","args":{}}'
         printf '%s\n' '{"type":"agent_settled","aborted":false}'
+        exit 0
+      fi
+      if [ "$mode" = "tool_detached_hold" ]; then
+        setsid sh -c "$detached_tool" &
+        wait_tool_pid
+        printf '%s\n' '{"type":"tool_execution_start","toolCallId":"tool-hold","toolName":"detached_sleep","args":{}}'
+        printf '%s\n' '{"type":"tool_execution_end","toolCallId":"tool-hold","toolName":"detached_sleep","result":{"content":[{"type":"text","text":"detached"}]}}'
+        printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","model":"fake","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2},"stopReason":"stop"}}'
+        printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}]}'
+        printf '%s\n' '{"type":"agent_settled","aborted":false}'
+        printf '%s\n' "$msg" >> "$session"
+        continue
+      fi
+      if [ "$mode" = "tool_detached_hang" ]; then
+        setsid sh -c "$detached_tool" &
+        wait_tool_pid
+        printf '%s\n' '{"type":"tool_execution_start","toolCallId":"tool-hang","toolName":"detached_sleep","args":{}}'
+        cat >/dev/null
         exit 0
       fi
       if [ "$mode" = "garbage" ]; then printf '%s\n' 'this line is not json'; fi

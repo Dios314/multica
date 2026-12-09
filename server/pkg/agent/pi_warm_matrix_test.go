@@ -768,15 +768,13 @@ func TestPiWarmMatrixSameSessionConcurrentRejected(t *testing.T) {
 	t.Logf("same-session race: rejection in %s; recovery in %s", second.duration.Round(time.Millisecond), turn3.duration.Round(time.Millisecond))
 }
 
-// TestPiWarmMatrixEscapedToolReported covers a tool that leaves the process
-// group via setsid before the runtime settles and exits. The pool cannot
-// contain that process (documented best-effort containment), but the warm path
-// must report the unconfirmed cleanup exactly as the direct path does instead
-// of returning a clean completion. The test kills the escaped process itself.
-func TestPiWarmMatrixEscapedToolReported(t *testing.T) {
-	if _, err := exec.LookPath("setsid"); err != nil {
-		t.Skip("setsid is required to detach the tool from the process group")
-	}
+// TestPiWarmMatrixEscapedToolContained covers a tool that leaves the process
+// group via setsid, ignores SIGTERM, and keeps stdout inherited before the
+// runtime settles and exits. The runtime's PID namespace owns it: the product
+// must reclaim it without the test signalling it and must not report an
+// unconfirmed cleanup for a boundary it verified empty.
+func TestPiWarmMatrixEscapedToolContained(t *testing.T) {
+	requirePiContainment(t)
 	fakePath := writeFakePiWarmScript(t)
 	stateDir := t.TempDir()
 	dir := t.TempDir()
@@ -787,7 +785,52 @@ func TestPiWarmMatrixEscapedToolReported(t *testing.T) {
 	env["FAKE_PI_MODE"] = "tool_detached_exit"
 	turn1 := runWarmTurn(t, newWarmPiBackend(t, fakePath, pool, env), "TURN-ESCAPE", warmExecOptions(dir, ""))
 
-	escapedPID, err := strconv.Atoi(readWarmState(t, stateDir, "tool-pid"))
+	escapedPID := waitWarmToolPID(t, stateDir)
+	// Failure hygiene only; passing means the product, not this kill, removed it.
+	t.Cleanup(func() { killWarmPID(escapedPID) })
+
+	if turn1.result.Status != "completed" {
+		t.Fatalf("status = %q (error %q), want completed with verified cleanup", turn1.result.Status, turn1.result.Error)
+	}
+	if got := pool.Len(); got != 0 {
+		t.Fatalf("escaped tool left %d sessions parked", got)
+	}
+	if warmPIDAlive(escapedPID) {
+		t.Fatalf("detached tool pid %d survived the runtime's namespace teardown", escapedPID)
+	}
+	waitWarmPIDGone(t, escapedPID)
+	waitPiSessionUnlocked(t, turn1.result.SessionID)
+
+	recovery := runWarmTurn(t, newWarmPiBackend(t, fakePath, pool, warmEnv(stateDir, "token-b", "task-2")), "TURN-RECOVER", warmExecOptions(dir, turn1.result.SessionID))
+	if recovery.result.Status != "completed" {
+		t.Fatalf("recovery status = %q (error %q)", recovery.result.Status, recovery.result.Error)
+	}
+	if got := warmLaunchCount(t, stateDir); got != 2 {
+		t.Fatalf("recovery used %d launches, want 2", got)
+	}
+	t.Logf("contained escape: leader-first exit with a detached SIGTERM-ignoring tool reclaimed by product cleanup in %s; session resumed in %s", turn1.duration.Round(time.Millisecond), recovery.duration.Round(time.Millisecond))
+}
+
+// TestPiWarmMatrixEscapedToolUncontainedReported pins the degraded host mode
+// (no unprivileged PID namespace, or MULTICA_PI_PID_NS=0): the pool cannot
+// reclaim a setsid escape, so it must report cleanup_unconfirmed instead of a
+// clean completion. The test kills the escape it knowingly let survive.
+func TestPiWarmMatrixEscapedToolUncontainedReported(t *testing.T) {
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("setsid is required to detach the tool from the process group")
+	}
+	t.Setenv("MULTICA_PI_PID_NS", "0")
+	fakePath := writeFakePiWarmScript(t)
+	stateDir := t.TempDir()
+	dir := t.TempDir()
+	pool := newMatrixPool(time.Minute, 2)
+	defer pool.Close()
+
+	env := warmEnv(stateDir, "token-a", "task-1")
+	env["FAKE_PI_MODE"] = "tool_detached_exit"
+	turn1 := runWarmTurn(t, newWarmPiBackend(t, fakePath, pool, env), "TURN-ESCAPE", warmExecOptions(dir, ""))
+
+	escapedPID, err := strconv.Atoi(strings.TrimSpace(readWarmState(t, stateDir, "tool-pid")))
 	if err != nil {
 		t.Fatalf("read escaped tool pid: %v", err)
 	}
@@ -806,9 +849,7 @@ func TestPiWarmMatrixEscapedToolReported(t *testing.T) {
 		t.Fatalf("detached tool pid %d did not survive the run; the escape setup failed", escapedPID)
 	}
 
-	// The runtime cannot contain a setsid escape; the test kills it itself and
-	// must prove the final state is clean, not only that the warning fired.
 	killWarmPID(escapedPID)
 	waitWarmPIDGone(t, escapedPID)
-	t.Logf("escaped tool: pid %d survived the group cleanup (known limit), reported as cleanup_unconfirmed in %s; killed and confirmed gone", escapedPID, turn1.duration.Round(time.Millisecond))
+	t.Logf("uncontained escape: pid %d survived group cleanup (host has no namespace boundary), reported as cleanup_unconfirmed in %s; killed and confirmed gone", escapedPID, turn1.duration.Round(time.Millisecond))
 }

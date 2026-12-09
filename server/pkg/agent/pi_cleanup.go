@@ -27,6 +27,8 @@ type piProcessTracker interface {
 type piRunCleanup struct {
 	mu               sync.Mutex
 	tracker          piProcessTracker
+	containment      *piNamespace
+	containmentEmpty atomic.Bool
 	err              error
 	tools            atomic.Int32
 	once             sync.Once
@@ -36,6 +38,19 @@ type piRunCleanup struct {
 	exited           chan struct{}
 	finished         bool
 	lostToolAncestry bool
+}
+
+// setContainment records the PID namespace the runtime was started in. It is
+// called once, before the process can be parked, attached, or finalized.
+func (c *piRunCleanup) setContainment(ns *piNamespace) {
+	if ns == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.finished {
+		c.containment = ns
+	}
 }
 
 func newPiRunCleanup(cmd *exec.Cmd) *piRunCleanup {
@@ -103,9 +118,43 @@ func (c *piRunCleanup) complete(closeStdin, closePipes func()) error {
 
 // Call after finalization and after draining the tool events still in the pipe.
 func (c *piRunCleanup) toolOwnershipError() error {
+	// A verified-empty containment boundary proves nothing the runtime started
+	// survives, even when a tool's ancestry was never recorded.
+	if c.containmentEmpty.Load() {
+		return nil
+	}
 	if c.tools.Load() > 0 && c.lostToolAncestry {
 		return errors.New("runtime exited before tool process ownership could be recorded")
 	}
+	return nil
+}
+
+// verifyContainment proves that no live process remains inside the runtime's
+// PID namespace. Only the terminating path may wait on a live runtime: the
+// kernel kills every namespace member when its init exits, but waitEmpty also
+// SIGKILLs stragglers, so it must only run once termination is already decided.
+func (c *piRunCleanup) verifyContainment() {
+	if c.containment == nil || c.containmentEmpty.Load() {
+		return
+	}
+	if err := c.containment.waitEmpty(2 * time.Second); err != nil {
+		c.err = errors.Join(c.err, err)
+		return
+	}
+	c.containmentEmpty.Store(true)
+}
+
+// verifyContainmentAfterExit is the completion-path proof: cmd.Wait has
+// returned, so the runtime init is dead and the kernel has torn its namespace
+// down. Escaped descendants cannot outlive it.
+func (c *piRunCleanup) verifyContainmentAfterExit() error {
+	if c.containment == nil || c.containmentEmpty.Load() {
+		return nil
+	}
+	if err := c.containment.waitEmpty(2 * time.Second); err != nil {
+		return err
+	}
+	c.containmentEmpty.Store(true)
 	return nil
 }
 
@@ -172,6 +221,9 @@ func (c *piRunCleanup) finalize(cmd *exec.Cmd, closeStdin, closePipes func(), gr
 			signalErr = c.tracker.signal(syscall.SIGKILL)
 			time.Sleep(20 * time.Millisecond)
 		}
+		// The runtime is dead or dying: verify the ownership boundary instead of
+		// trusting the process-group and tracked-identity sweeps alone.
+		c.verifyContainment()
 	})
 	<-c.done
 	return c.err

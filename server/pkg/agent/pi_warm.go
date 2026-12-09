@@ -192,6 +192,13 @@ func (p *piWarmProcess) Close() bool {
 		if p.cleanupError() != nil {
 			clean = false
 		}
+		if !clean && p.logger != nil {
+			pid := 0
+			if p.cmd != nil && p.cmd.Process != nil {
+				pid = p.cmd.Process.Pid
+			}
+			p.logger.Warn("pi warm process cleanup unconfirmed", "pid", pid, "error", p.cleanupError())
+		}
 		select {
 		case <-p.stderrDone:
 		case <-time.After(piExitPipeDrainGrace):
@@ -367,6 +374,9 @@ func (p *piWarmProcess) readStdout() {
 	}
 	p.reaped = true
 	exitErr := p.cmd.Wait()
+	// Wait proved the runtime init exited: verify the kernel tore down its
+	// namespace, including tools that detached from the process group.
+	p.setCleanupErr(p.cleanup.verifyContainmentAfterExit())
 	releaseProcessGroup(p.cmd)
 	p.reapMu.Unlock()
 
@@ -724,6 +734,10 @@ func (b *piBackend) spawnPiWarmProcess(execName, lookedUp string, opts ExecOptio
 		cmd.Dir = opts.Cwd
 	}
 	cmd.Env = buildEnv(childEnv)
+	// The runtime becomes init of its own PID namespace on hosts that allow an
+	// unprivileged user namespace. The kernel then owns teardown: when init
+	// exits, every descendant is SIGKILLed regardless of setsid or double-fork.
+	piContained := applyPiNamespace(cmd)
 
 	cleanupAll := func() {
 		cleanupSessionDir()
@@ -765,6 +779,10 @@ func (b *piBackend) spawnPiWarmProcess(execName, lookedUp string, opts ExecOptio
 	if grace <= 0 {
 		grace = 2 * time.Second
 	}
+	cleanup := newPiRunCleanup(cmd)
+	if piContained {
+		cleanup.setContainment(capturePiNamespace(cmd.Process.Pid))
+	}
 	proc := &piWarmProcess{
 		fingerprint:   fingerprint,
 		sessionPath:   sessionPath,
@@ -779,7 +797,7 @@ func (b *piBackend) spawnPiWarmProcess(execName, lookedUp string, opts ExecOptio
 		extensionPath: extensionPath,
 		sessionDir:    sessionDir,
 		taskEnvFile:   taskEnvFile,
-		cleanup:       newPiRunCleanup(cmd),
+		cleanup:       cleanup,
 		grace:         grace,
 		logger:        b.cfg.Logger,
 		procDone:      make(chan struct{}),
