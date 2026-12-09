@@ -40,7 +40,7 @@ const (
 	// is full the visible tail never changes again, so only the cumulative
 	// totalLines/totalBytes counters prove the tool is still working.
 	p19iTruncatedRepeatCommand = `for i in $(seq 1 60); do yes p19-repeat | head -n 200; sleep 0.1; done`
-	p19iTruncatedThenStop     = `for i in $(seq 1 30); do yes p19-repeat | head -n 200; sleep 0.1; done; sleep 60`
+	p19iTruncatedThenStop      = `for i in $(seq 1 30); do yes p19-repeat | head -n 200; sleep 0.1; done; sleep 60`
 )
 
 func p19iLiveness() agent.LivenessProfile {
