@@ -1028,6 +1028,14 @@ func (b *piBackend) executeWarm(ctx context.Context, prompt string, opts ExecOpt
 			finalStatus = "cleanup_unconfirmed"
 			finalError = fmt.Sprintf("%s process cleanup unconfirmed: %v; background processes may still be running. Check them before manually rerunning this task. %s", label, cleanupErr, finalError)
 		}
+		// Match the direct path: a runtime that exited with a tool in flight
+		// before its descendants could be recorded may have left a detached
+		// process behind. The turn must not report clean.
+		if ownershipErr := proc.cleanup.toolOwnershipError(); ownershipErr != nil && finalStatus != "cleanup_unconfirmed" {
+			authoritative = true
+			finalStatus = "cleanup_unconfirmed"
+			finalError = fmt.Sprintf("%s process cleanup unconfirmed: %v; background processes may still be running. Check them before manually rerunning this task. %s", label, ownershipErr, finalError)
+		}
 
 		duration := time.Since(turn.startTime)
 		b.cfg.Logger.Info(label+" finished", "pid", proc.cmd.Process.Pid, "status", finalStatus, "warm_pool", parked, "duration", duration.Round(time.Millisecond).String())

@@ -13,8 +13,12 @@ import (
 )
 
 // fakePiWarmScript speaks Pi's JSONL RPC protocol well enough for the pool
-// tests: get_state probes, prompted runs, and the three failure shapes the
-// pool must survive (deaf after settling, hang mid-run, normal EOF exit).
+// tests: get_state probes, prompted runs, and the failure shapes the pool must
+// survive (deaf after settling, hang mid-run, no first event, a tool that never
+// returns, early exit, provider errors with and without retry, garbage stdout,
+// an oversized line, and a detached tool that escapes the process group).
+// FAKE_PI_OVERFLOW_BYTES sizes the oversized line from the test so the cap
+// stays tied to agentStreamMaxLineBytes.
 const fakePiWarmScript = `#!/bin/sh
 set -u
 state="${FAKE_PI_STATE:?}"
@@ -26,6 +30,7 @@ for a in "$@"; do
   if [ "$prev" = "--session" ]; then session="$a"; fi
   prev="$a"
 done
+printf '%s\t%s\n' "$$" "$session" >> "$state/launch-sessions"
 if [ -n "${FAKE_PI_STARTUP_DELAY:-}" ]; then sleep "$FAKE_PI_STARTUP_DELAY"; fi
 turn=0
 mode="${FAKE_PI_MODE:-normal}"
@@ -47,9 +52,51 @@ while IFS= read -r line; do
       printf '%s' "$token" > "$state/overlay-$turn"
       printf '%s' "${MULTICA_TOKEN:-}" > "$state/static-token-$turn"
       printf '{"type":"response","id":"%s","command":"prompt","success":true,"data":{"disposition":"started"}}\n' "$id"
+      if [ "$mode" = "nofirst" ]; then continue; fi
       printf '%s\n' '{"type":"agent_start"}'
+      if [ "$mode" = "exit_after_start" ]; then exit 0; fi
+      if [ "$mode" = "overflow" ]; then
+        printf '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"overflow'
+        head -c "${FAKE_PI_OVERFLOW_BYTES:-2097152}" /dev/zero | tr '\0' 'x'
+        printf '"}}\n'
+        cat >/dev/null
+        exit 0
+      fi
       printf '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"%s|overlay=%s|static=%s"}}\n' "$msg" "$token" "${MULTICA_TOKEN:-}"
       if [ "$mode" = "hang" ]; then cat >/dev/null; exit 0; fi
+      if [ "$mode" = "tool_forever" ]; then
+        sleep 600 >/dev/null 2>&1 &
+        echo $! > "$state/tool-pid"
+        printf '%s\n' '{"type":"tool_execution_start","toolCallId":"tool-hang","toolName":"never_returns","args":{}}'
+        cat >/dev/null
+        exit 0
+      fi
+      if [ "$mode" = "tool_detached_exit" ]; then
+        (setsid sleep 600 & echo $! > "$state/tool-pid") &
+        wait $!
+        printf '%s\n' '{"type":"tool_execution_start","toolCallId":"tool-escape","toolName":"detached_sleep","args":{}}'
+        printf '%s\n' '{"type":"agent_settled","aborted":false}'
+        exit 0
+      fi
+      if [ "$mode" = "garbage" ]; then printf '%s\n' 'this line is not json'; fi
+      if [ "$mode" = "error_retry" ]; then
+        printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","model":"fake","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2},"stopReason":"error","errorMessage":"provider 429 rate limited"}}'
+        printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"error","errorMessage":"provider 429 rate limited"}],"willRetry":true}'
+        printf '%s\n' '{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":10,"errorMessage":"provider 429 rate limited"}'
+        printf '%s\n' '{"type":"agent_start"}'
+        printf '%s\n' '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"retried-after-429"}}'
+        printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","model":"fake","usage":{"input":2,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":4},"stopReason":"stop"}}'
+        printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}],"willRetry":false}'
+        printf '%s\n' '{"type":"agent_settled","aborted":false}'
+        printf '%s\n' "$msg" >> "$session"
+        continue
+      fi
+      if [ "$mode" = "error_unretried" ]; then
+        printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","model":"fake","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2},"stopReason":"error","errorMessage":"provider 401 unauthorized"}}'
+        printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"error","errorMessage":"provider 401 unauthorized"}],"willRetry":false}'
+        cat >/dev/null
+        exit 0
+      fi
       printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","model":"fake","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2},"stopReason":"stop"}}'
       printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}]}'
       printf '%s\n' '{"type":"agent_settled","aborted":false}'
@@ -283,6 +330,8 @@ func TestPiWarmPoolEvictsUnresponsiveProcess(t *testing.T) {
 	if got := pool.Len(); got != 1 {
 		t.Fatalf("pool holds %d sessions after the rebuilt turn, want 1", got)
 	}
+	t.Logf("probe timeout: turn 2 took %s with the shortened 300ms probe (production defaultPiWarmProbeTimeout 5s)",
+		turn2.duration.Round(time.Millisecond))
 }
 
 // TestPiWarmPoolCancelledTurnNotParked proves a cancelled turn terminates its

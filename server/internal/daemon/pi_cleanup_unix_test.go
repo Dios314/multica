@@ -57,7 +57,9 @@ func TestPiCleanupWatchdogAndManualCancel(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 				defer cancel()
 				var onTool context.CancelFunc
-				want := "idle_watchdog"
+				// The fixture leaves a tool in flight, so the configured 100ms
+				// in-flight-tool budget is the watchdog that bounds the turn.
+				want := "tool_watchdog"
 				if trigger == "manual" {
 					onTool, want = cancel, "cancelled"
 				}
