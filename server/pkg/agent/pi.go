@@ -3,10 +3,13 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -1704,13 +1707,34 @@ func piSessionDir() (string, error) {
 	return filepath.Join(home, ".multica", "pi-sessions"), nil
 }
 
+// newPiSessionPath reserves a fresh session file and returns its path. Warm
+// spawns can call this concurrently at the same nanosecond, so the name carries
+// a random suffix and the file is created with O_EXCL: a collision retries
+// instead of producing two executions that share (and lock) one transcript.
 func newPiSessionPath() (string, error) {
 	dir, err := piSessionDir()
 	if err != nil {
 		return "", err
 	}
-	name := fmt.Sprintf("%s.jsonl", time.Now().UTC().Format("20060102T150405.000000000"))
-	return filepath.Join(dir, name), nil
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	for attempt := 0; attempt < 100; attempt++ {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return "", fmt.Errorf("session path suffix: %w", err)
+		}
+		name := fmt.Sprintf("%s-%s.jsonl", time.Now().UTC().Format("20060102T150405.000000000"), hex.EncodeToString(suffix[:]))
+		path := filepath.Join(dir, name)
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err == nil {
+			return path, f.Close()
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("no unique session path under %q after 100 attempts", dir)
 }
 
 // ensurePiSessionFile creates an empty session file if one does not yet

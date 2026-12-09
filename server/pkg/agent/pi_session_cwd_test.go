@@ -5,8 +5,61 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
+
+// TestNewPiSessionPathConcurrentUnique mirrors a warm-pool spawn burst: many
+// sessions reserved in the same instant must never share a transcript path.
+// Nanosecond timestamps alone collided under concurrency, and the loser failed
+// with "session file is already in use".
+func TestNewPiSessionPathConcurrentUnique(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	const n = 64
+	paths := make([]string, n)
+	errs := make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			paths[i], errs[i] = newPiSessionPath()
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	seen := make(map[string]int, n)
+	for i := range paths {
+		if errs[i] != nil {
+			t.Fatalf("newPiSessionPath[%d]: %v", i, errs[i])
+		}
+		if prev, dup := seen[paths[i]]; dup {
+			t.Fatalf("paths[%d] and paths[%d] both = %q", prev, i, paths[i])
+		}
+		seen[paths[i]] = i
+		if _, err := os.Stat(paths[i]); err != nil {
+			t.Fatalf("reserved session file %q: %v", paths[i], err)
+		}
+	}
+
+	store, err := PiSessionDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(store)
+	if err != nil {
+		t.Fatalf("read session dir: %v", err)
+	}
+	if len(entries) != n {
+		t.Fatalf("session dir has %d entries, want %d", len(entries), n)
+	}
+}
 
 func TestRelocatePiSessionPreservesSourceOnFailure(t *testing.T) {
 	home := t.TempDir()
