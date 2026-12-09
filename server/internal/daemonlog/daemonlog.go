@@ -84,10 +84,11 @@ type Config struct {
 	// time.Now. Injected by tests.
 	Now func() time.Time
 
-	// OpenFile opens a log file for appending. Nil means os.OpenFile with
-	// O_CREATE|O_WRONLY|O_APPEND and 0o600 (owner-only; log records carry
-	// task correlation and operational detail). Injected by tests to simulate
-	// slow, failing or read-only storage.
+	// OpenFile opens a log file for appending. Nil means openOwnedLogFile:
+	// O_CREATE|O_WRONLY|O_APPEND with 0o600, refusing symlinks, non-regular
+	// files and files owned by another user, and narrowing an already existing
+	// file that an older build left group/world-readable. Injected by tests to
+	// simulate slow, failing or read-only storage.
 	OpenFile func(path string) (io.WriteCloser, error)
 
 	// Health receives rate-limited writer fault warnings. It must not be the
@@ -133,9 +134,7 @@ func (c *Config) applyDefaults() {
 		c.Now = time.Now
 	}
 	if c.OpenFile == nil {
-		c.OpenFile = func(path string) (io.WriteCloser, error) {
-			return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-		}
+		c.OpenFile = openOwnedLogFile
 	}
 	if c.Health == nil {
 		c.Health = os.Stderr
