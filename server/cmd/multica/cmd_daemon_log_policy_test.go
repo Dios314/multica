@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -202,6 +203,30 @@ func TestDaemonLogProfileAgeRetention(t *testing.T) {
 	}
 	if got := readGzipLog(t, recent+".gz"); string(got) != "synthetic retained log" {
 		t.Fatalf("recent backup changed: %q", got)
+	}
+}
+
+func TestDaemonLogWriterReadyDeclaresLegacyRotationInactive(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logDaemonLogWriterReady(logger, "/tmp/logs")
+	out := buf.String()
+	if !strings.Contains(out, "daemon log writer ready") {
+		t.Fatalf("missing startup line: %q", out)
+	}
+	for _, want := range []string{
+		"legacy_size_rotation=inactive",
+		"ignored_config_keys=",
+		"daemon_log_max_size_mb,daemon_log_max_backups,daemon_log_max_age_days",
+		"retention_days=30",
+		"file_pattern=daemon-YYYY-MM-DD.log",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("startup line missing %q: %q", want, out)
+		}
+	}
+	if strings.Contains(out, "max_size_mb=20") || strings.Contains(out, "max_backups=5") {
+		t.Fatalf("startup line presents legacy limits as effective: %q", out)
 	}
 }
 

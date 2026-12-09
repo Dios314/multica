@@ -475,3 +475,43 @@ func TestPollIntervalRoundTripThroughDuration(t *testing.T) {
 		t.Fatalf("parsed = %v, want %v", got, want)
 	}
 }
+
+// The size-rotation keys are still persisted for compatibility, but the
+// daemon now rotates by date. `config show` must label them inactive instead
+// of presenting the stored number as an effective limit, and `config set`
+// must say so while accepting the value.
+func TestConfigMarksLegacySizeRotationInactive(t *testing.T) {
+	redirectTestHome(t, t.TempDir())
+
+	cmd := newConfigTestCmd()
+	stderr := captureStderr(t)
+	if err := runConfigSet(cmd, []string{"daemon_log_max_age_days", "7"}); err != nil {
+		t.Fatalf("runConfigSet: %v", err)
+	}
+	if got := stderr.read(); !strings.Contains(got, "ignores it") {
+		t.Fatalf("config set did not warn that the legacy key is inactive: %q", got)
+	}
+
+	out, err := captureStdout(t, func() error { return runConfigShow(cmd, nil) })
+	if err != nil {
+		t.Fatalf("runConfigShow: %v", err)
+	}
+	for _, key := range []string{"daemon_log_max_size_mb:", "daemon_log_max_backups:", "daemon_log_max_age_days:"} {
+		line := ""
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(l, key) {
+				line = l
+				break
+			}
+		}
+		if line == "" {
+			t.Fatalf("config show missing %q:\n%s", key, out)
+		}
+		if !strings.Contains(line, "(inactive;") || !strings.Contains(line, "30 days") {
+			t.Fatalf("config show presents %q as effective: %q", key, line)
+		}
+	}
+	if !strings.Contains(out, "7 (inactive;") {
+		t.Fatalf("stored legacy value is not labelled inactive:\n%s", out)
+	}
+}

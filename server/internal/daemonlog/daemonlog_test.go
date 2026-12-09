@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -225,6 +226,95 @@ func TestRotationAtMidnightRoutesNewDay(t *testing.T) {
 	}
 }
 
+// gatedFile blocks the first Write until released, so a record can be
+// enqueued before midnight and written after it against a real file.
+type gatedFile struct {
+	f       *os.File
+	gate    <-chan struct{}
+	started chan<- struct{}
+}
+
+func (g *gatedFile) Write(p []byte) (int, error) {
+	select {
+	case g.started <- struct{}{}:
+	default:
+	}
+	<-g.gate
+	return g.f.Write(p)
+}
+
+func (g *gatedFile) Close() error { return g.f.Close() }
+
+// TestDelayedRecordArchivedByWriteDateNeverEarlyDeleted holds a record in the
+// queue across local midnight, then releases the disk: the record is written
+// into the new day's file. Archiving is by write date, so the retained window
+// starts later than the record's creation instant - retention can only keep it
+// too long, never delete it early.
+func TestDelayedRecordArchivedByWriteDateNeverEarlyDeleted(t *testing.T) {
+	dir := t.TempDir()
+	gate := make(chan struct{})
+	started := make(chan struct{}, 1)
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gate) }) }
+	defer release()
+	open := func(path string) (io.WriteCloser, error) {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return nil, err
+		}
+		return &gatedFile{f: f, gate: gate, started: started}, nil
+	}
+	clock := newFakeClock(localDate(2026, 12, 8).Add(23*time.Hour + 59*time.Minute + 59*time.Second))
+	cfg := Config{
+		Dir: dir, Location: tz, Now: clock.Now, OpenFile: open, Health: io.Discard,
+		BatchMaxEntries: 1,
+	}
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+
+	w.Enqueue(1, line(1))
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("writer never attempted the first file write")
+	}
+	w.Enqueue(2, line(2))      // created 23:59:59, still queued
+	clock.Add(2 * time.Second) // now 2026-12-09 00:00:01
+	release()
+	flush(t, w)
+
+	day8, err := os.ReadFile(filepath.Join(dir, "daemon-2026-12-08.log"))
+	if err != nil || !strings.Contains(string(day8), "event_seq=1") || strings.Contains(string(day8), "event_seq=2") {
+		t.Fatalf("day-8 file = %q, err = %v; want only seq 1", day8, err)
+	}
+	day9, err := os.ReadFile(filepath.Join(dir, "daemon-2026-12-09.log"))
+	if err != nil || !strings.Contains(string(day9), "event_seq=2") {
+		t.Fatalf("delayed record not written to its write-date file: day9=%q err=%v", day9, err)
+	}
+
+	// At 2027-01-08 12:00 the day-8 window has expired (2026-12-09 00:00 +
+	// 30d = 2027-01-08 00:00), but the day-9 file holding the delayed record
+	// is still inside its write-date window.
+	clock.Set(localDate(2027, 1, 8).Add(12 * time.Hour))
+	flush(t, w) // date change triggers cleanup
+	if _, err := os.Stat(filepath.Join(dir, "daemon-2026-12-08.log")); !os.IsNotExist(err) {
+		t.Fatalf("day-8 archive not cleaned: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "daemon-2026-12-09.log")); err != nil {
+		t.Fatalf("delayed record's write-date archive was deleted early: %v", err)
+	}
+
+	// Once the write-date window itself expires it is deleted as usual.
+	clock.Set(localDate(2027, 1, 9).Add(time.Millisecond))
+	flush(t, w)
+	if _, err := os.Stat(filepath.Join(dir, "daemon-2026-12-09.log")); !os.IsNotExist(err) {
+		t.Fatalf("day-9 archive not cleaned after its window: %v", err)
+	}
+}
+
 func TestNoLogMidnightStillRotatesAndCleans(t *testing.T) {
 	dir := t.TempDir()
 	old := filepath.Join(dir, "daemon-2026-10-01.log")
@@ -391,10 +481,8 @@ func TestQueueExhaustionDropsWithSeqRangeAndRecovers(t *testing.T) {
 			t.Fatalf("accepted record %d missing from file", seq)
 		}
 	}
-	healthMu.Lock()
-	warned := health.String()
-	healthMu.Unlock()
-	if !strings.Contains(warned, "queue exhausted") || !strings.Contains(warned, "dropped_seq=[9,") ||
+	warned := waitForHealth(t, &healthMu, &health, "queue exhausted")
+	if !strings.Contains(warned, "dropped_seq=[9,") ||
 		!strings.Contains(warned, "queue_entries=") || !strings.Contains(warned, "active_date=2026-12-08") {
 		t.Fatalf("warning = %q", warned)
 	}
@@ -432,6 +520,20 @@ func waitFor(t *testing.T, cond func() bool) {
 	t.Fatal("condition not reached")
 }
 
+// waitForHealth polls the shared buffer until substr appears; health warnings
+// are written by a dedicated goroutine, so a synchronous read would race it.
+func waitForHealth(t *testing.T, mu *sync.Mutex, buf *bytes.Buffer, substr string) string {
+	t.Helper()
+	var got string
+	waitFor(t, func() bool {
+		mu.Lock()
+		got = buf.String()
+		mu.Unlock()
+		return strings.Contains(got, substr)
+	})
+	return got
+}
+
 func TestWriteFailureCountsLossAndRecovers(t *testing.T) {
 	dir := t.TempDir()
 	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
@@ -458,10 +560,8 @@ func TestWriteFailureCountsLossAndRecovers(t *testing.T) {
 	if st.LostSeqMin != 1 || st.LostSeqMax != 2 {
 		t.Fatalf("lost seq range = [%d,%d]", st.LostSeqMin, st.LostSeqMax)
 	}
-	healthMu.Lock()
-	warned := health.String()
-	healthMu.Unlock()
-	if !strings.Contains(warned, "write failed") || !strings.Contains(warned, "lost_on_write=2") {
+	warned := waitForHealth(t, &healthMu, &health, "write failed")
+	if !strings.Contains(warned, "lost_on_write=2") {
 		t.Fatalf("warning = %q", warned)
 	}
 
@@ -473,6 +573,90 @@ func TestWriteFailureCountsLossAndRecovers(t *testing.T) {
 	if got := sink.contents(t, "daemon-2026-12-08.log"); !strings.Contains(got, "event_seq=3") {
 		t.Fatalf("recovered write missing: %q", got)
 	}
+}
+
+// TestBlockedHealthSinkDoesNotBackpressureEnqueue pins the isolation guarantee:
+// warnings travel to the health sink on their own goroutine, so a health sink
+// stuck in Write must not delay Enqueue rejections or the writer's disk path.
+func TestBlockedHealthSinkDoesNotBackpressureEnqueue(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	releaseHealth := make(chan struct{})
+	healthBlocked := make(chan struct{}, 1)
+	healthWriter := writerFunc(func(p []byte) (int, error) {
+		select {
+		case healthBlocked <- struct{}{}:
+		default:
+		}
+		<-releaseHealth
+		return len(p), nil
+	})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseHealth) }) }
+	defer release()
+
+	w := newTestWriter(t, dir, clock, sink, healthWriter, func(c *Config) {
+		c.MaxQueueEntries = 4
+		c.BatchMaxEntries = 4
+		c.WarnInterval = time.Millisecond
+	})
+
+	sink.Block() // writer takes seq 1 and blocks in the disk write
+	w.Enqueue(1, line(1))
+	waitFor(t, func() bool { return sinkHasOpenBlockedWrite(sink) })
+	for seq := uint64(2); seq <= 4; seq++ {
+		w.Enqueue(seq, line(seq)) // accepted, queue now full
+	}
+	for seq := uint64(5); seq <= 100; seq++ {
+		w.Enqueue(seq, line(seq)) // rejected; first rejection emits a warning
+	}
+
+	select {
+	case <-healthBlocked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("health warning never reached the sink")
+	}
+
+	// The health sink is now stuck inside Write. Rejections must still return.
+	enqueueDone := make(chan time.Duration, 1)
+	go func() {
+		start := time.Now()
+		for seq := uint64(1000); seq < 11000; seq++ {
+			w.Enqueue(seq, line(seq))
+		}
+		enqueueDone <- time.Since(start)
+	}()
+	select {
+	case d := <-enqueueDone:
+		if d > 2*time.Second {
+			t.Fatalf("10000 rejections took %s while the health sink was blocked", d)
+		}
+		t.Logf("10000 rejections in %s with a blocked health sink", d)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Enqueue blocked behind a blocked health sink")
+	}
+
+	// The writer goroutine must also keep making progress: release the disk
+	// and verify the accepted records land while health is still stuck.
+	sink.Release()
+	flush(t, w)
+	st := w.Stats()
+	if st.Received != 4 || st.Dropped != 10096 || st.Written != 4 {
+		t.Fatalf("stats = %+v, want received=4 dropped=10096 written=4", st)
+	}
+	if st.QueuePeakEntries != 4 {
+		t.Fatalf("queue peak entries = %d, want 4", st.QueuePeakEntries)
+	}
+	content := sink.contents(t, "daemon-2026-12-08.log")
+	for seq := 1; seq <= 4; seq++ {
+		if !strings.Contains(content, fmt.Sprintf("event_seq=%d", seq)) {
+			t.Fatalf("accepted record %d missing from file", seq)
+		}
+	}
+
+	release()
+	w.Close()
 }
 
 func TestOpenFailureIsObservableAndRecovers(t *testing.T) {
@@ -559,6 +743,94 @@ func TestEnqueueAfterCloseIsCounted(t *testing.T) {
 	}
 	if st := w.Stats(); st.Dropped != 1 || st.DroppedSeqMax != 7 {
 		t.Fatalf("stats = %+v", st)
+	}
+}
+
+// TestEnqueueCloseContentionIsBounded races Close against concurrent producers,
+// half calling Enqueue directly and half going through the slog handler, and
+// measures every individual call. Enqueue holds its mutex only for the
+// accept/drop decision and a non-blocking channel send, so no producer may be
+// trapped behind Close's drain; the test reports p50/p90/p99/max rather than a
+// batch average.
+func TestEnqueueCloseContentionIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	sink.Discard()
+	cfg := Config{
+		Dir: dir, Location: tz, Now: clock.Now, OpenFile: sink.OpenFile,
+		Health: io.Discard, MaxQueueEntries: 4096, BatchMaxEntries: 512,
+		DrainTimeout: 200 * time.Millisecond,
+	}
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(NewHandler(w, "iid-contend", slog.LevelInfo))
+
+	const producers = 4
+	const perProducer = 50000
+	var calls atomic.Int64
+	samples := make([][]time.Duration, producers)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+
+	for g := 0; g < producers; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			durs := make([]time.Duration, 0, perProducer)
+			payload := []byte("contention-event fixed payload\n")
+			<-start
+			for i := 0; i < perProducer; i++ {
+				begin := time.Now()
+				if g%2 == 0 {
+					w.Enqueue(uint64(g)<<32|uint64(i+1), payload)
+				} else {
+					logger.Info("contention record", "g", g, "i", i)
+				}
+				durs = append(durs, time.Since(begin))
+				calls.Add(1)
+			}
+			samples[g] = durs
+		}(g)
+	}
+
+	close(start)
+	closeDone := make(chan time.Duration, 1)
+	go func() {
+		// Close lands mid-run rather than after the producers finish.
+		for calls.Load() < 10000 {
+			time.Sleep(100 * time.Microsecond)
+		}
+		begin := time.Now()
+		_ = w.Close()
+		closeDone <- time.Since(begin)
+	}()
+
+	wg.Wait()
+	closeElapsed := <-closeDone
+
+	all := make([]time.Duration, 0, producers*perProducer)
+	for _, s := range samples {
+		all = append(all, s...)
+	}
+	p50, p90, p99, max, mean := latencyStats(all)
+	st := w.Stats()
+	t.Logf("Enqueue/handler under concurrent Close: n=%d p50=%.0fns p90=%.0fns p99=%.0fns max=%.0fns mean=%.1fns close=%s received=%d dropped=%d written=%d write_fail=%d",
+		len(all), p50, p90, p99, max, mean, closeElapsed, st.Received, st.Dropped, st.Written, st.WriteFail)
+
+	if total := uint64(producers * perProducer); st.Received+st.Dropped != total {
+		t.Fatalf("received+dropped = %d, want %d (stats %+v)", st.Received+st.Dropped, total, st)
+	}
+	if st.Dropped == 0 || st.Received == 0 {
+		t.Fatalf("Close did not race the producers (stats %+v)", st)
+	}
+	if max > float64(2*time.Second.Nanoseconds()) {
+		t.Fatalf("max single call took %.3fms behind Close", max/1e6)
+	}
+	if closeElapsed > 3*time.Second {
+		t.Fatalf("Close took %s", closeElapsed)
 	}
 }
 
@@ -720,10 +992,30 @@ func flushBench(b *testing.B, w *Writer) {
 	}
 }
 
+// latencyStats renders true per-call samples: one timing per Enqueue/Info
+// call, never a batch total divided by its size.
+func latencyStats(samples []time.Duration) (p50, p90, p99, max, mean float64) {
+	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+	at := func(pct int) float64 {
+		idx := len(samples) * pct / 100
+		if idx >= len(samples) {
+			idx = len(samples) - 1
+		}
+		return float64(samples[idx].Nanoseconds())
+	}
+	var sum time.Duration
+	for _, s := range samples {
+		sum += s
+	}
+	return at(50), at(90), at(99), float64(samples[len(samples)-1].Nanoseconds()),
+		float64(sum.Nanoseconds()) / float64(len(samples))
+}
+
 // TestLoggingLatencyPercentiles is a measurement harness, not a pass/fail
-// threshold: it reports the per-call enqueue and encode+enqueue distributions
-// used to bound how much latency the instrumented claim/task paths can add.
-// The only assertion is that every call was accepted without a drop.
+// threshold: it reports individual-call enqueue and encode+enqueue latency,
+// the queue high-water mark, and the full-queue rejection path separately.
+// Batch averages would hide tail latency, so every sample times exactly one
+// call.
 func TestLoggingLatencyPercentiles(t *testing.T) {
 	dir := t.TempDir()
 	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
@@ -735,47 +1027,81 @@ func TestLoggingLatencyPercentiles(t *testing.T) {
 		c.BatchMaxEntries = 4096
 		c.BatchMaxBytes = 1 << 20
 	})
-	measure := func(perBatch, batches int, call func(i int)) ([]float64, int) {
-		samples := make([]float64, batches)
-		total := 0
-		for b := range samples {
-			start := time.Now()
-			for j := 0; j < perBatch; j++ {
-				call(total)
-				total++
-			}
-			samples[b] = float64(time.Since(start).Nanoseconds()) / float64(perBatch)
-		}
-		return samples, total
-	}
 	payload := line(1)
-	enqueue, enqueueCalls := measure(100000, 40, func(i int) {
-		w.Enqueue(uint64(i+1), payload)
-	})
+	const enqueueCalls = 200000
+	enqueue := make([]time.Duration, 0, enqueueCalls)
+	for i := 0; i < enqueueCalls; i++ {
+		start := time.Now()
+		if !w.Enqueue(uint64(i+1), payload) {
+			t.Fatalf("enqueue %d was dropped with an oversized queue", i)
+		}
+		enqueue = append(enqueue, time.Since(start))
+	}
 	logger := slog.New(NewHandler(w, "bench", slog.LevelInfo))
-	handle, handleCalls := measure(5000, 200, func(i int) {
+	const handleCalls = 50000
+	handle := make([]time.Duration, 0, handleCalls)
+	for i := 0; i < handleCalls; i++ {
+		start := time.Now()
 		logger.Info("claim cycle result", "claim_seq", i, "task_count", 1, "empty_claim", false,
 			"transport", "ws", "duration_ms", 3, "claim_poll_hint_supported", true)
+		handle = append(handle, time.Since(start))
+	}
+	flush(t, w)
+	st := w.Stats()
+	if st.Received != uint64(enqueueCalls+handleCalls) || st.Dropped != 0 || st.Written != st.Received {
+		t.Fatalf("stats = %+v, want %d received, 0 dropped, all written", st, enqueueCalls+handleCalls)
+	}
+	ep50, ep90, ep99, emax, emean := latencyStats(enqueue)
+	hp50, hp90, hp99, hmax, hmean := latencyStats(handle)
+	t.Logf("enqueue per-call latency: n=%d p50=%.0fns p90=%.0fns p99=%.0fns max=%.0fns mean=%.1fns",
+		enqueueCalls, ep50, ep90, ep99, emax, emean)
+	t.Logf("handler encode+enqueue per-call latency: n=%d p50=%.0fns p90=%.0fns p99=%.0fns max=%.0fns mean=%.1fns",
+		handleCalls, hp50, hp90, hp99, hmax, hmean)
+	t.Logf("writer counters: received=%d written=%d dropped=%d write_fail=%d queue_peak_entries=%d queue_peak_bytes=%d",
+		st.Received, st.Written, st.Dropped, st.WriteFail, st.QueuePeakEntries, st.QueuePeakBytes)
+
+	// Rejection path, measured on its own writer so its latency is not mixed
+	// with the accepted path. The writer is parked in a blocked file write and
+	// the queue holds one record; every timed call must be refused.
+	rejDir := t.TempDir()
+	rejClock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	rejSink := newMemSink()
+	rejSink.Block()
+	rej := newTestWriter(t, rejDir, rejClock, rejSink, io.Discard, func(c *Config) {
+		// The writer holds one entry in flight while blocked in Write; the
+		// entry budget counts it until the write returns, so capacity 2 lets
+		// one more wait in the channel before rejections begin.
+		c.MaxQueueEntries = 2
+		c.MaxQueueBytes = 1 << 20
+		c.BatchMaxEntries = 1
+		c.WarnInterval = time.Hour
 	})
-	if st := w.Stats(); st.Received != uint64(enqueueCalls+handleCalls) || st.Dropped != 0 {
-		t.Fatalf("stats = %+v, want %d received and 0 dropped", st, enqueueCalls+handleCalls)
+	if !rej.Enqueue(1, payload) {
+		t.Fatal("first enqueue was refused")
 	}
-	if err := w.Close(); err != nil {
-		t.Fatalf("close: %v", err)
+	waitFor(t, func() bool { return sinkHasOpenBlockedWrite(rejSink) })
+	if !rej.Enqueue(2, payload) {
+		t.Fatal("second enqueue was refused before the queue was full")
 	}
-	sort.Float64s(enqueue)
-	sort.Float64s(handle)
-	at := func(d []float64, pct int) float64 {
-		idx := len(d) * pct / 100
-		if idx >= len(d) {
-			idx = len(d) - 1
+	const rejectionCalls = 100000
+	rejected := make([]time.Duration, 0, rejectionCalls)
+	for i := 0; i < rejectionCalls; i++ {
+		start := time.Now()
+		ok := rej.Enqueue(uint64(3+i), payload)
+		rejected = append(rejected, time.Since(start))
+		if ok {
+			t.Fatalf("enqueue %d was accepted into a full queue", i)
 		}
-		return d[idx]
 	}
-	t.Logf("enqueue per-call latency, %d calls in %d batches of 100000: p50=%.1fns p95=%.1fns p99=%.1fns max=%.1fns",
-		enqueueCalls, len(enqueue), at(enqueue, 50), at(enqueue, 95), at(enqueue, 99), enqueue[len(enqueue)-1])
-	t.Logf("handler encode+enqueue per-call latency, %d calls in %d batches of 5000: p50=%.1fns p95=%.1fns p99=%.1fns max=%.1fns",
-		handleCalls, len(handle), at(handle, 50), at(handle, 95), at(handle, 99), handle[len(handle)-1])
+	rst := rej.Stats()
+	if rst.Received != 2 || rst.Dropped != rejectionCalls {
+		t.Fatalf("rejection stats = %+v, want received=2 dropped=%d", rst, rejectionCalls)
+	}
+	rp50, rp90, rp99, rmax, rmean := latencyStats(rejected)
+	t.Logf("full-queue rejection latency: n=%d p50=%.0fns p90=%.0fns p99=%.0fns max=%.0fns mean=%.1fns received=%d dropped=%d queue_peak_entries=%d queue_peak_bytes=%d",
+		rejectionCalls, rp50, rp90, rp99, rmax, rmean, rst.Received, rst.Dropped, rst.QueuePeakEntries, rst.QueuePeakBytes)
+	rejSink.Release()
+	flush(t, rej)
 }
 
 func BenchmarkEnqueue(b *testing.B) {

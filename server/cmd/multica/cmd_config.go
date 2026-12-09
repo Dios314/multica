@@ -71,8 +71,9 @@ var configSetCmd = &cobra.Command{
 		"neither the flag nor the env var is set. " +
 		"Precedence: --flag > MULTICA_… env > config.json > built-in default. " +
 		"The daemon_log_max_size_mb, daemon_log_max_backups, and daemon_log_max_age_days keys " +
-		"take positive integers (MB, files, and days). Valid MULTICA_DAEMON_LOG_MAX_* env values " +
-		"override them; invalid env values fall back to config.json, then defaults (20 MB, 5 files, 30 days). " +
+		"are legacy size-rotation settings: they take positive integers (MB, files, and days) " +
+		"and are still accepted, but the running daemon ignores them. Daemon logs rotate " +
+		"daily at local midnight into daemon-YYYY-MM-DD.log and are retained 30 days. " +
 		"Duration keys take a Go duration (e.g. '10s', '500ms', '1m30s'); " +
 		"most keys require a positive value, while agent_timeout, agent_idle_watchdog, " +
 		"and agent_tool_watchdog also accept '0s' to disable their limit. " +
@@ -113,9 +114,9 @@ func runConfigShow(cmd *cobra.Command, _ []string) error {
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "runtime_name:", valueOrDefault(cfg.RuntimeName, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "workspaces_root:", valueOrDefault(cfg.WorkspacesRoot, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "max_concurrent_tasks:", intOrDefault(cfg.MaxConcurrentTasks, "(not set)"))
-	fmt.Fprintf(os.Stdout, "%-34s %s\n", "daemon_log_max_size_mb:", intOrDefault(cfg.DaemonLogMaxSizeMB, "(not set)"))
-	fmt.Fprintf(os.Stdout, "%-34s %s\n", "daemon_log_max_backups:", intOrDefault(cfg.DaemonLogMaxBackups, "(not set)"))
-	fmt.Fprintf(os.Stdout, "%-34s %s\n", "daemon_log_max_age_days:", intOrDefault(cfg.DaemonLogMaxAgeDays, "(not set)"))
+	fmt.Fprintf(os.Stdout, "%-34s %s\n", "daemon_log_max_size_mb:", inactiveDaemonLogSetting(cfg.DaemonLogMaxSizeMB))
+	fmt.Fprintf(os.Stdout, "%-34s %s\n", "daemon_log_max_backups:", inactiveDaemonLogSetting(cfg.DaemonLogMaxBackups))
+	fmt.Fprintf(os.Stdout, "%-34s %s\n", "daemon_log_max_age_days:", inactiveDaemonLogSetting(cfg.DaemonLogMaxAgeDays))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "poll_interval:", valueOrDefault(cfg.PollInterval, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "ws_claim_poll_interval:", valueOrDefault(cfg.WSClaimPollInterval, "(not set)"))
 	fmt.Fprintf(os.Stdout, "%-34s %s\n", "heartbeat_interval:", valueOrDefault(cfg.HeartbeatInterval, "(not set)"))
@@ -156,6 +157,9 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 		storedValue = cfg.WorkspacesRoot
 	}
 	fmt.Fprintf(os.Stderr, "Set %s = %s\n", key, storedValue)
+	if inactiveDaemonLogKey(key) {
+		fmt.Fprintln(os.Stderr, "Note: legacy size-rotation setting stored for compatibility; the running daemon ignores it. Logs rotate daily by local date and are kept 30 days.")
+	}
 	return nil
 }
 
@@ -399,6 +403,22 @@ func intOrDefault(v int, fallback string) string {
 		return fallback
 	}
 	return strconv.Itoa(v)
+}
+
+// The three size-rotation keys are persisted for compatibility, but the
+// running daemon logs through daemonlog's date-based sink. Showing the stored
+// number alone would present it as an effective limit, so label it.
+func inactiveDaemonLogSetting(v int) string {
+	stored := intOrDefault(v, "not set")
+	return fmt.Sprintf("%s (inactive; logs rotate daily by local date and are kept 30 days)", stored)
+}
+
+func inactiveDaemonLogKey(key string) bool {
+	switch key {
+	case "daemon_log_max_size_mb", "daemon_log_max_backups", "daemon_log_max_age_days":
+		return true
+	}
+	return false
 }
 
 // joinKeys renders the supported-keys list for the error message. Cheap

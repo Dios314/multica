@@ -157,6 +157,11 @@ type Stats struct {
 
 	QueueEntries int64
 	QueueBytes   int64
+	// QueuePeakEntries and QueuePeakBytes are the high-water marks since the
+	// writer started. They show how close normal load came to the configured
+	// capacity, which a point-in-time depth cannot.
+	QueuePeakEntries int64
+	QueuePeakBytes   int64
 
 	DroppedSeqMin uint64
 	DroppedSeqMax uint64
@@ -215,12 +220,21 @@ type Writer struct {
 	flushCh chan chan struct{}
 	done    chan struct{}
 
+	// Health warnings are formatted on the caller and written by a separate
+	// goroutine, so a slow or blocked health sink can never stall Enqueue or
+	// the writer loop. healthCh holds at most one pending warning; the rate
+	// limiter already collapses bursts.
+	healthCh   chan string
+	healthStop chan struct{}
+
 	closeOnce sync.Once
 	mu        sync.Mutex // guards closing; serializes enqueue with Close
 	closing   bool
 
-	memEntries atomic.Int64
-	memBytes   atomic.Int64
+	memEntries  atomic.Int64
+	memBytes    atomic.Int64
+	peakEntries atomic.Int64
+	peakBytes   atomic.Int64
 
 	received  atomic.Uint64
 	written   atomic.Uint64
@@ -256,21 +270,24 @@ func New(cfg Config) (*Writer, error) {
 		return nil, fmt.Errorf("daemonlog: create log dir: %w", err)
 	}
 	w := &Writer{
-		cfg:      cfg,
-		loc:      cfg.Location,
-		now:      cfg.Now,
-		openFile: cfg.OpenFile,
-		health:   cfg.Health,
-		queue:    make(chan entry, cfg.MaxQueueEntries),
-		stop:     make(chan struct{}),
-		flushCh:  make(chan chan struct{}),
-		done:     make(chan struct{}),
+		cfg:        cfg,
+		loc:        cfg.Location,
+		now:        cfg.Now,
+		openFile:   cfg.OpenFile,
+		health:     cfg.Health,
+		queue:      make(chan entry, cfg.MaxQueueEntries),
+		stop:       make(chan struct{}),
+		flushCh:    make(chan chan struct{}),
+		done:       make(chan struct{}),
+		healthCh:   make(chan string, 1),
+		healthStop: make(chan struct{}),
 	}
 	today := w.now().In(w.loc).Format(FileDateLayout)
 	w.fileDate = today
 	w.activeDate.Store(today)
 	w.cleanup(w.now()) // startup compensation for missed cleanup
 	go w.run()
+	go w.runHealth()
 	return w, nil
 }
 
@@ -296,8 +313,10 @@ func (w *Writer) Enqueue(seq uint64, p []byte) bool {
 	}
 	select {
 	case w.queue <- entry{seq: seq, data: p}:
-		w.memEntries.Add(1)
-		w.memBytes.Add(int64(len(p)))
+		entries := w.memEntries.Add(1)
+		bytes := w.memBytes.Add(int64(len(p)))
+		bumpPeak(&w.peakEntries, entries)
+		bumpPeak(&w.peakBytes, bytes)
 		w.received.Add(1)
 		w.mu.Unlock()
 		return true
@@ -305,6 +324,15 @@ func (w *Writer) Enqueue(seq uint64, p []byte) bool {
 		w.mu.Unlock()
 		w.recordDrop(seq)
 		return false
+	}
+}
+
+func bumpPeak(dst *atomic.Int64, v int64) {
+	for {
+		cur := dst.Load()
+		if v <= cur || dst.CompareAndSwap(cur, v) {
+			return
+		}
 	}
 }
 
@@ -349,6 +377,7 @@ func (w *Writer) Close() error {
 		case <-w.done:
 		case <-time.After(w.cfg.DrainTimeout + time.Second):
 		}
+		close(w.healthStop)
 	})
 	return nil
 }
@@ -357,20 +386,22 @@ func (w *Writer) Close() error {
 func (w *Writer) Stats() Stats {
 	date, _ := w.activeDate.Load().(string)
 	return Stats{
-		Received:      w.received.Load(),
-		Written:       w.written.Load(),
-		Dropped:       w.dropped.Load(),
-		WriteFail:     w.lostWrite.Load(),
-		QueueEntries:  w.memEntries.Load(),
-		QueueBytes:    w.memBytes.Load(),
-		DroppedSeqMin: w.droppedSeq.min.Load(),
-		DroppedSeqMax: w.droppedSeq.max.Load(),
-		LostSeqMin:    w.lostSeq.min.Load(),
-		LostSeqMax:    w.lostSeq.max.Load(),
-		WriteErrors:   w.writeErrs.Load(),
-		CleanupErrors: w.cleanErrs.Load(),
-		Removed:       w.removed.Load(),
-		ActiveDate:    date,
+		Received:         w.received.Load(),
+		Written:          w.written.Load(),
+		Dropped:          w.dropped.Load(),
+		WriteFail:        w.lostWrite.Load(),
+		QueueEntries:     w.memEntries.Load(),
+		QueueBytes:       w.memBytes.Load(),
+		QueuePeakEntries: w.peakEntries.Load(),
+		QueuePeakBytes:   w.peakBytes.Load(),
+		DroppedSeqMin:    w.droppedSeq.min.Load(),
+		DroppedSeqMax:    w.droppedSeq.max.Load(),
+		LostSeqMin:       w.lostSeq.min.Load(),
+		LostSeqMax:       w.lostSeq.max.Load(),
+		WriteErrors:      w.writeErrs.Load(),
+		CleanupErrors:    w.cleanErrs.Load(),
+		Removed:          w.removed.Load(),
+		ActiveDate:       date,
 	}
 }
 
@@ -612,8 +643,12 @@ func (w *Writer) cleanup(now time.Time) {
 	}
 }
 
-// warn writes one rate-limited fault line to the independent health sink. The
+// warn hands one rate-limited fault line to the independent health sink. The
 // line carries only counters and sequence ranges, never record content.
+// Formatting happens here but the write is done by runHealth, and the pending
+// slot is non-blocking: a blocked health sink can never delay the producer or
+// the writer. At most one warning is queued at a time; the rate limiter
+// already collapses bursts, so dropping an overlapping one adds no blind spot.
 func (w *Writer) warn(kind string) {
 	now := time.Now().UnixNano()
 	interval := int64(w.cfg.WarnInterval)
@@ -625,10 +660,27 @@ func (w *Writer) warn(kind string) {
 		return
 	}
 	st := w.Stats()
-	fmt.Fprintf(w.health,
-		"%s daemonlog writer fault: %s; dropped=%d dropped_seq=[%d,%d] lost_on_write=%d lost_seq=[%d,%d] write_errors=%d queue_entries=%d queue_bytes=%d active_date=%s\n",
+	msg := fmt.Sprintf(
+		"%s daemonlog writer fault: %s; dropped=%d dropped_seq=[%d,%d] lost_on_write=%d lost_seq=[%d,%d] write_errors=%d queue_entries=%d queue_bytes=%d queue_peak_entries=%d queue_peak_bytes=%d active_date=%s\n",
 		time.Now().Format(time.RFC3339), kind,
 		st.Dropped, st.DroppedSeqMin, st.DroppedSeqMax,
 		st.WriteFail, st.LostSeqMin, st.LostSeqMax,
-		st.WriteErrors, st.QueueEntries, st.QueueBytes, st.ActiveDate)
+		st.WriteErrors, st.QueueEntries, st.QueueBytes, st.QueuePeakEntries, st.QueuePeakBytes, st.ActiveDate)
+	select {
+	case w.healthCh <- msg:
+	default:
+	}
+}
+
+// runHealth drains health warnings on its own goroutine. A sink that never
+// returns strands only this goroutine; Close does not wait for it.
+func (w *Writer) runHealth() {
+	for {
+		select {
+		case msg := <-w.healthCh:
+			_, _ = io.WriteString(w.health, msg)
+		case <-w.healthStop:
+			return
+		}
+	}
 }

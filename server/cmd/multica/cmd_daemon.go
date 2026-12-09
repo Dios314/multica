@@ -1034,8 +1034,8 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// keeps live, colored logging on their terminal (a documented debugging
 	// path — see docs troubleshooting). A detached/background child, whose
 	// stderr the launcher redirected to a file, instead routes structured logs
-	// into the size-bounded, rotating daemon.log so the file can't grow without
-	// limit. We distinguish the two by whether stderr is a terminal.
+	// into the date-named daemon-YYYY-MM-DD.log, which keeps 30 days. We
+	// distinguish the two by whether stderr is a terminal.
 	var (
 		logger          *slog.Logger
 		daemonLogWriter *daemonlog.Writer
@@ -1078,20 +1078,7 @@ func runDaemonForeground(cmd *cobra.Command) error {
 			base := slog.New(handler)
 			slog.SetDefault(base)
 			logger = base.With("component", "daemon")
-			zone, offsetSecs := time.Now().In(time.Local).Zone()
-			logger.Info("daemon log writer ready",
-				"log_dir", logDir,
-				"file_pattern", "daemon-YYYY-MM-DD.log",
-				"active_date", time.Now().In(time.Local).Format(daemonlog.FileDateLayout),
-				"timezone", zone,
-				"utc_offset", formatUTCOffset(offsetSecs),
-				"retention_days", daemonlog.DefaultRetentionDays,
-				"queue_entries", daemonlog.DefaultMaxQueueEntries,
-				"queue_bytes", daemonlog.DefaultMaxQueueBytes,
-				"batch_entries", daemonlog.DefaultBatchMaxEntries,
-				"batch_bytes", daemonlog.DefaultBatchMaxBytes,
-				"flush_interval", daemonlog.DefaultFlushInterval.String(),
-				"drain_timeout", daemonlog.DefaultDrainTimeout.String())
+			logDaemonLogWriterReady(logger, logDir)
 		}
 	}
 
@@ -2653,6 +2640,29 @@ func formatBytes(b int64) string {
 	}
 	prefix := "KMGTPE"[exp]
 	return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), prefix)
+}
+
+// logDaemonLogWriterReady records the effective log policy at startup. The
+// legacy size-rotation keys are named explicitly as inactive so an operator
+// reading the first line cannot mistake them for live limits.
+func logDaemonLogWriterReady(logger *slog.Logger, logDir string) {
+	now := time.Now()
+	zone, offsetSecs := now.In(time.Local).Zone()
+	logger.Info("daemon log writer ready",
+		"log_dir", logDir,
+		"file_pattern", "daemon-YYYY-MM-DD.log",
+		"active_date", now.In(time.Local).Format(daemonlog.FileDateLayout),
+		"timezone", zone,
+		"utc_offset", formatUTCOffset(offsetSecs),
+		"retention_days", daemonlog.DefaultRetentionDays,
+		"legacy_size_rotation", "inactive",
+		"ignored_config_keys", "daemon_log_max_size_mb,daemon_log_max_backups,daemon_log_max_age_days",
+		"queue_entries", daemonlog.DefaultMaxQueueEntries,
+		"queue_bytes", daemonlog.DefaultMaxQueueBytes,
+		"batch_entries", daemonlog.DefaultBatchMaxEntries,
+		"batch_bytes", daemonlog.DefaultBatchMaxBytes,
+		"flush_interval", daemonlog.DefaultFlushInterval.String(),
+		"drain_timeout", daemonlog.DefaultDrainTimeout.String())
 }
 
 // formatAge renders an age in the most human-friendly unit that still keeps
