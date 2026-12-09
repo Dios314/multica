@@ -128,6 +128,31 @@ while IFS= read -r line; do
         cat >/dev/null
         exit 0
       fi
+      if [ "$mode" = "tool_updates" ]; then
+        printf '%s\n' '{"type":"turn_start"}'
+        printf '%s\n' '{"type":"tool_execution_start","toolCallId":"call-warm","toolName":"bash","args":{}}'
+        printf '%s\n' '{"type":"tool_execution_update","toolCallId":"call-warm","toolName":"bash","args":{},"partialResult":{"content":[{"type":"text","text":"a"}],"details":{}}}'
+        printf '%s\n' '{"type":"tool_execution_update","toolCallId":"call-warm","toolName":"bash","args":{},"partialResult":{"content":[{"type":"text","text":"a"}],"details":{}}}'
+        printf '%s\n' '{"type":"tool_execution_update","toolCallId":"call-warm","toolName":"bash","args":{},"partialResult":{"content":[],"details":{}}}'
+        printf '%s\n' '{"type":"tool_execution_update","toolCallId":"call-warm","toolName":"bash","args":{},"partialResult":{"content":[{"type":"text","text":""}],"details":{}}}'
+        printf '%s\n' '{"type":"tool_execution_update","toolCallId":"call-warm","toolName":"bash","args":{},"partialResult":{"content":[{"type":"text","text":"ab"}],"details":{}}}'
+        printf '%s\n' '{"type":"tool_execution_end","toolCallId":"call-warm","toolName":"bash","result":{"content":[{"type":"text","text":"done"}]}}'
+        printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","model":"fake","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2},"stopReason":"stop"}}'
+        printf '%s\n' '{"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}]}'
+        printf '%s\n' '{"type":"agent_settled","aborted":false}'
+        printf '%s\n' "$msg" >> "$session"
+        continue
+      fi
+      if [ "$mode" = "tool_updates_stream" ]; then
+        printf '%s\n' '{"type":"turn_start"}'
+        printf '%s\n' '{"type":"tool_execution_start","toolCallId":"call-stream","toolName":"bash","args":{}}'
+        acc=""
+        while :; do
+          acc="${acc}x"
+          printf '{"type":"tool_execution_update","toolCallId":"call-stream","toolName":"bash","args":{},"partialResult":{"content":[{"type":"text","text":"%s"}],"details":{}}}\n' "$acc"
+          sleep 0.1
+        done
+      fi
       if [ "$mode" = "garbage" ]; then printf '%s\n' 'this line is not json'; fi
       if [ "$mode" = "error_retry" ]; then
         printf '%s\n' '{"type":"turn_end","message":{"role":"assistant","model":"fake","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2},"stopReason":"error","errorMessage":"provider 429 rate limited"}}'

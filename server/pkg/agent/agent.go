@@ -295,6 +295,11 @@ const (
 	MessageStatus     MessageType = "status"
 	MessageError      MessageType = "error"
 	MessageLog        MessageType = "log"
+	// MessageProgress is an activity-only signal that a tool is still
+	// producing output. It carries no content: consumers may use its arrival
+	// as progress evidence, but it is never a transcript row, never changes
+	// tool accounting, and must not leak tool output.
+	MessageProgress MessageType = "progress"
 )
 
 // Message is a unified event emitted by an agent during execution.

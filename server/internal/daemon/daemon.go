@@ -11363,6 +11363,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					})
 					mu.Unlock()
 					flushFirstVisible()
+				case agent.MessageProgress:
+					// Activity-only: the lastActivityAt stamp above is the
+					// whole contract. Tool progress is not a transcript row,
+					// not a tool boundary, and not a first visible event.
 				case agent.MessageThinking:
 					appendPending("thinking", msg.Content, observedAt)
 					if msg.Content != "" {

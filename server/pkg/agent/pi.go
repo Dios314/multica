@@ -810,6 +810,7 @@ func (b *piBackend) executeDirect(ctx context.Context, prompt string, opts ExecO
 		// partial on each delta); the shared stream bound covers that.
 		scanner := newAgentStreamScanner(stdout)
 		var textBuffer strings.Builder
+		progress := newPiToolProgress()
 
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -867,6 +868,7 @@ func (b *piBackend) executeDirect(ctx context.Context, prompt string, opts ExecO
 				terminal.cancel()
 				output.Reset()
 				textBuffer.Reset()
+				progress.reset()
 
 			case "auto_retry_start", "compaction_start":
 				// Pi is continuing the run; an earlier agent_end was not final.
@@ -889,6 +891,7 @@ func (b *piBackend) executeDirect(ctx context.Context, prompt string, opts ExecO
 				}
 
 			case "tool_execution_start":
+				progress.start(evt.ToolCallID)
 				var params map[string]any
 				if len(evt.Args) > 0 {
 					_ = json.Unmarshal(evt.Args, &params)
@@ -900,7 +903,15 @@ func (b *piBackend) executeDirect(ctx context.Context, prompt string, opts ExecO
 					Input:  params,
 				})
 
+			case "tool_execution_update":
+				// Activity-only: no content, so tool output never reaches the
+				// transcript or logs. The daemon stamps activity on arrival.
+				if progress.observe(&evt) {
+					trySend(msgCh, Message{Type: MessageProgress, Tool: evt.ToolName, CallID: evt.ToolCallID})
+				}
+
 			case "tool_execution_end":
+				progress.end(evt.ToolCallID)
 				trySend(msgCh, Message{
 					Type:   MessageToolResult,
 					CallID: evt.ToolCallID,
@@ -1268,12 +1279,13 @@ type piStreamEvent struct {
 	// message_update
 	AssistantMessageEvent *piAssistantMessageEvent `json:"assistantMessageEvent,omitempty"`
 
-	// tool_execution_start / tool_execution_end
-	ToolCallID string          `json:"toolCallId,omitempty"`
-	ToolName   string          `json:"toolName,omitempty"`
-	Args       json.RawMessage `json:"args,omitempty"`
-	Result     json.RawMessage `json:"result,omitempty"`
-	IsError    bool            `json:"isError,omitempty"`
+	// tool_execution_start / tool_execution_update / tool_execution_end
+	ToolCallID    string          `json:"toolCallId,omitempty"`
+	ToolName      string          `json:"toolName,omitempty"`
+	Args          json.RawMessage `json:"args,omitempty"`
+	Result        json.RawMessage `json:"result,omitempty"`
+	PartialResult json.RawMessage `json:"partialResult,omitempty"`
+	IsError       bool            `json:"isError,omitempty"`
 
 	// error: Message is a string. turn_end: Message is an object.
 	Message json.RawMessage `json:"message,omitempty"`

@@ -404,6 +404,7 @@ type piWarmTurn struct {
 	startTime     time.Time
 	output        strings.Builder
 	textBuffer    strings.Builder
+	progress      *piToolProgress
 	usage         map[string]TokenUsage
 	finalStatus   string
 	finalError    string
@@ -421,6 +422,7 @@ func newPiWarmTurn(proc *piWarmProcess, label string, opts ExecOptions) *piWarmT
 		supplements: newPiSupplementSessionWithLock(proc.stdin, proc.writeMu),
 		settledCh:   make(chan struct{}),
 		startTime:   time.Now(),
+		progress:    newPiToolProgress(),
 		usage:       make(map[string]TokenUsage),
 		finalStatus: "completed",
 	}
@@ -478,6 +480,7 @@ func (t *piWarmTurn) observe(raw []byte) {
 	case "turn_start":
 		t.output.Reset()
 		t.textBuffer.Reset()
+		t.progress.reset()
 
 	case "auto_retry_start", "compaction_start":
 		// Pi is continuing the run; nothing is terminal here.
@@ -499,6 +502,7 @@ func (t *piWarmTurn) observe(raw []byte) {
 		}
 
 	case "tool_execution_start":
+		t.progress.start(evt.ToolCallID)
 		var params map[string]any
 		if len(evt.Args) > 0 {
 			_ = json.Unmarshal(evt.Args, &params)
@@ -510,7 +514,15 @@ func (t *piWarmTurn) observe(raw []byte) {
 			Input:  params,
 		})
 
+	case "tool_execution_update":
+		// Activity-only: no content, so tool output never reaches the
+		// transcript or logs. The daemon stamps activity on arrival.
+		if t.progress.observe(&evt) {
+			trySend(t.msgCh, Message{Type: MessageProgress, Tool: evt.ToolName, CallID: evt.ToolCallID})
+		}
+
 	case "tool_execution_end":
+		t.progress.end(evt.ToolCallID)
 		trySend(t.msgCh, Message{
 			Type:   MessageToolResult,
 			CallID: evt.ToolCallID,
