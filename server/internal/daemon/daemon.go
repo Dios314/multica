@@ -11349,7 +11349,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					}
 				case agent.MessageText:
 					if msg.Content != "" {
-						taskLog.Debug("agent", "text", truncateLog(msg.Content, 200))
+						// Keep the event and its shape for diagnosis, never the
+						// agent's body: the dated log outlives the task and is
+						// read outside the task's own scope.
+						taskLog.Debug("agent", "text_chars", len([]rune(msg.Content)))
 					}
 					appendPending("text", msg.Content, observedAt)
 					if msg.Content != "" {
@@ -12160,17 +12163,6 @@ func shortID(id string) string {
 		return id
 	}
 	return id[:8]
-}
-
-// truncateLog truncates a string to maxLen, appending "…" if truncated.
-// Also collapses newlines to spaces for single-line log output.
-func truncateLog(s string, maxLen int) string {
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.TrimSpace(s)
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen] + "…"
 }
 
 func convertSkillsForEnv(skills []SkillData) []execenv.SkillContextForEnv {

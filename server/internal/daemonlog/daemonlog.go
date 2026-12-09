@@ -85,7 +85,8 @@ type Config struct {
 	Now func() time.Time
 
 	// OpenFile opens a log file for appending. Nil means os.OpenFile with
-	// O_CREATE|O_WRONLY|O_APPEND and 0o644. Injected by tests to simulate
+	// O_CREATE|O_WRONLY|O_APPEND and 0o600 (owner-only; log records carry
+	// task correlation and operational detail). Injected by tests to simulate
 	// slow, failing or read-only storage.
 	OpenFile func(path string) (io.WriteCloser, error)
 
@@ -133,7 +134,7 @@ func (c *Config) applyDefaults() {
 	}
 	if c.OpenFile == nil {
 		c.OpenFile = func(path string) (io.WriteCloser, error) {
-			return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+			return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		}
 	}
 	if c.Health == nil {
