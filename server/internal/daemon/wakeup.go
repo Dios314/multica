@@ -56,6 +56,10 @@ func (d *Daemon) taskWakeupLoop(ctx context.Context, taskWakeups chan<- taskWake
 			return
 		}
 		if errors.Is(err, errRuntimeSetChanged) {
+			d.logger.Info("task wakeup websocket reconnecting",
+				"reason", "runtime_set_changed",
+				"connected_for_ms", connectedFor.Milliseconds(),
+			)
 			backoff = time.Second
 			continue
 		}
@@ -63,7 +67,13 @@ func (d *Daemon) taskWakeupLoop(ctx context.Context, taskWakeups chan<- taskWake
 			backoff = time.Second
 		}
 		if err != nil {
-			d.logger.Debug("task wakeup websocket unavailable; polling fallback remains active", "error", err, "retry_in", backoff)
+			class, _ := classifyDaemonError(err)
+			d.logger.Info("task wakeup websocket unavailable; polling fallback remains active",
+				"error_class", class,
+				"connected_for_ms", connectedFor.Milliseconds(),
+				"backoff_ms", backoff.Milliseconds(),
+				"retry_in_ms", jitterDuration(backoff).Milliseconds(),
+			)
 		}
 
 		if err := sleepWithContextOrRuntimeChange(ctx, jitterDuration(backoff), runtimeSetCh); err != nil {
@@ -146,8 +156,14 @@ func (d *Daemon) runTaskWakeupConnection(ctx context.Context, runtimeIDs []strin
 	// from a previous connection cannot keep them silenced past disconnect.
 	defer d.clearWSHeartbeatAcks()
 
-	d.logger.Info("task wakeup websocket connected", "runtimes", len(runtimeIDs))
-	d.signalTaskWakeup(taskWakeups, "")
+	wakeupSeq := d.wakeupSeq.Add(1)
+	wakeupDelivered, wakeupCoalesced := d.signalTaskWakeup(taskWakeups, "")
+	d.logger.Info("task wakeup websocket connected",
+		"runtimes", len(runtimeIDs),
+		"wakeup_seq", wakeupSeq,
+		"wakeup_delivered", wakeupDelivered,
+		"wakeup_coalesced", wakeupCoalesced,
+	)
 	// A healthy reconnect is the strongest signal that a terminal callback
 	// stranded during an outage may now succeed. The buffered wakeup also
 	// preserves a connect that races replay-loop startup.
@@ -243,7 +259,14 @@ func (d *Daemon) runTaskWakeupConnection(ctx context.Context, runtimeIDs []strin
 		// A healthy WS connection lets the claim poller use a longer fallback
 		// interval. Wake it as soon as the connection drops so it immediately
 		// observes the detach and resumes the configured HTTP cadence.
-		d.signalTaskWakeup(taskWakeups, "")
+		wakeupSeq := d.wakeupSeq.Add(1)
+		wakeupDelivered, wakeupCoalesced := d.signalTaskWakeup(taskWakeups, "")
+		d.logger.Info("task wakeup websocket disconnected",
+			"connected_for_ms", uptime().Milliseconds(),
+			"wakeup_seq", wakeupSeq,
+			"wakeup_delivered", wakeupDelivered,
+			"wakeup_coalesced", wakeupCoalesced,
+		)
 		sendMu.Lock()
 		sendClosed = true
 		sendMu.Unlock()
@@ -407,10 +430,20 @@ func (d *Daemon) readTaskWakeupMessagesForConnection(conn *websocket.Conn, taskW
 					continue
 				}
 			}
-			if payload.RuntimeID != "" {
-				d.logger.Debug("task wakeup received", "runtime_id", payload.RuntimeID, "task_id", payload.TaskID)
-			}
-			d.signalTaskWakeup(taskWakeups, payload.RuntimeID)
+			wakeupSeq := d.wakeupSeq.Add(1)
+			delivered, coalesced := d.signalTaskWakeup(taskWakeups, payload.RuntimeID)
+			// Every receipt is logged unsampled: this is the only local proof
+			// that the server pushed a task-available event. coalesced means the
+			// poller's single pending nudge already covered this receipt (the
+			// targeted runtime still lands in the force-recheck set, so it is
+			// not lost); it does not mean the receipt was dropped.
+			d.logger.Info("task wakeup received",
+				"wakeup_seq", wakeupSeq,
+				"runtime_id", payload.RuntimeID,
+				"task_id", payload.TaskID,
+				"delivered", delivered,
+				"coalesced", coalesced,
+			)
 		case protocol.EventDaemonTaskSupplementAvailable:
 			var payload protocol.TaskAvailablePayload
 			if err := json.Unmarshal(msg.Payload, &payload); err != nil {
@@ -494,9 +527,8 @@ func (d *Daemon) handleRuntimeProfilesChanged(payload protocol.RuntimeProfilesCh
 	}
 	if err := d.refreshWorkspaceRuntimeProfiles(d.recoveryContext(), payload.WorkspaceID); err != nil {
 		d.logger.Debug("runtime profile refresh websocket hint failed",
-			"workspace_id", payload.WorkspaceID,
-			"runtime_profile_id", payload.RuntimeProfileID,
-			"error", err)
+			withError(err, "workspace_id", payload.WorkspaceID,
+				"runtime_profile_id", payload.RuntimeProfileID)...)
 	}
 }
 
@@ -512,16 +544,18 @@ func (d *Daemon) handleRuntimeProfilesChanged(payload protocol.RuntimeProfilesCh
 // coalescing nudge, so a full channel already carries a pending wakeup that will
 // drive the next claim, where the runtime is now forced. A catch-up wakeup
 // (empty runtimeID) has nothing to preserve.
-func (d *Daemon) signalTaskWakeup(taskWakeups chan<- taskWakeup, runtimeID string) {
+func (d *Daemon) signalTaskWakeup(taskWakeups chan<- taskWakeup, runtimeID string) (delivered, coalesced bool) {
 	if runtimeID != "" {
 		d.noteWokenRuntime(runtimeID)
 	}
 	select {
 	case taskWakeups <- taskWakeup{runtimeID: runtimeID}:
+		return true, false
 	default:
 		if runtimeID != "" {
 			d.logger.Debug("task wakeup channel full; coalesced runtime into force-recheck set", "runtime_id", runtimeID)
 		}
+		return false, runtimeID != ""
 	}
 }
 

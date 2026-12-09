@@ -50,15 +50,26 @@ func StderrIsTerminal() bool {
 // default so bare slog.Info/Warn/... calls (e.g. from LoadConfig) land in the
 // same sink. Pass noColor for a file or rotating writer.
 func NewWriterLoggerDefault(component string, w io.Writer, level string, noColor bool) *slog.Logger {
+	return NewWriterLoggerWithTimeFormat(component, w, level, noColor, "15:04:05.000")
+}
+
+// NewWriterLoggerWithTimeFormat is NewWriterLoggerDefault with an explicit
+// timestamp layout. The daemon uses a layout that carries the full local date
+// and UTC offset.
+func NewWriterLoggerWithTimeFormat(component string, w io.Writer, level string, noColor bool, timeFormat string) *slog.Logger {
 	handler := tint.NewHandler(w, &tint.Options{
 		Level:      parseLevel(level),
-		TimeFormat: "15:04:05.000",
+		TimeFormat: timeFormat,
 		NoColor:    noColor,
 	})
 	base := slog.New(handler)
 	slog.SetDefault(base)
 	return base.With("component", component)
 }
+
+// ParseLevel maps a LOG_LEVEL-style string to a slog level. Unset or
+// unrecognized values mean debug, matching Init.
+func ParseLevel(s string) slog.Level { return parseLevel(s) }
 
 // RequestAttrs extracts request_id, user_id, and X-Client-* metadata from
 // an HTTP request for use in handler-level structured logging. Mirrors the

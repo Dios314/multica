@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -69,8 +70,9 @@ func seedDaemonLog(t *testing.T, path string) {
 
 // The default profile and a named one resolve to different files, and only the
 // named-profile layout was missing from the docs — a Desktop install logs to
-// ~/.multica/profiles/<name>/daemon.log while ~/.multica/daemon.log may still
-// hold a readable, stale log from an earlier default-profile daemon (#6038).
+// ~/.multica/profiles/<name>/daemon-YYYY-MM-DD.log while the legacy
+// ~/.multica/daemon.log may still hold a readable, stale log from an earlier
+// default-profile daemon (#6038).
 func TestDaemonLogSourcePathResolvesPerProfile(t *testing.T) {
 	t.Run("default profile", func(t *testing.T) {
 		home := mkProfiles(t)
@@ -79,7 +81,10 @@ func TestDaemonLogSourcePathResolvesPerProfile(t *testing.T) {
 		if err != nil {
 			t.Fatalf("daemonLogSourcePath(\"\") = %v, want nil", err)
 		}
-		want := filepath.Join(home, ".multica", "daemon.log")
+		want := daemonActiveLogPathForProfile("", time.Now())
+		if filepath.Dir(want) != filepath.Join(home, ".multica") {
+			t.Fatalf("test home mismatch: %q", want)
+		}
 		if got != want {
 			t.Fatalf("daemonLogSourcePath(\"\") = %q, want %q", got, want)
 		}
@@ -92,9 +97,40 @@ func TestDaemonLogSourcePathResolvesPerProfile(t *testing.T) {
 		if err != nil {
 			t.Fatalf("daemonLogSourcePath = %v, want nil", err)
 		}
-		want := filepath.Join(home, ".multica", "profiles", "desktop-api.multica.ai", "daemon.log")
+		want := daemonActiveLogPathForProfile("desktop-api.multica.ai", time.Now())
+		if filepath.Dir(want) != filepath.Join(home, ".multica", "profiles", "desktop-api.multica.ai") {
+			t.Fatalf("test home mismatch: %q", want)
+		}
 		if got != want {
 			t.Fatalf("daemonLogSourcePath = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("newest dated archive when today missing", func(t *testing.T) {
+		mkProfiles(t)
+		dir := filepath.Dir(daemonActiveLogPathForProfile("", time.Now()))
+		for _, name := range []string{"daemon-2026-01-01.log", "daemon-2026-01-03.log", "daemon-2026-01-02.log"} {
+			seedDaemonLog(t, filepath.Join(dir, name))
+		}
+		got, err := daemonLogSourcePath("")
+		if err != nil {
+			t.Fatalf("daemonLogSourcePath = %v", err)
+		}
+		if want := filepath.Join(dir, "daemon-2026-01-03.log"); got != want {
+			t.Fatalf("daemonLogSourcePath = %q, want newest archive %q", got, want)
+		}
+	})
+
+	t.Run("legacy daemon.log fallback", func(t *testing.T) {
+		mkProfiles(t)
+		legacy := daemonLogPathForProfile("")
+		seedDaemonLog(t, legacy)
+		got, err := daemonLogSourcePath("")
+		if err != nil {
+			t.Fatalf("daemonLogSourcePath = %v", err)
+		}
+		if got != legacy {
+			t.Fatalf("daemonLogSourcePath = %q, want legacy %q", got, legacy)
 		}
 	})
 
@@ -215,7 +251,7 @@ func TestRunDaemonLogsMissingFileNamesProfilePath(t *testing.T) {
 	if err == nil {
 		t.Fatal("runDaemonLogs = nil, want the missing-log-file error")
 	}
-	want := filepath.Join(home, ".multica", "profiles", "desktop-api.multica.ai", "daemon.log")
+	want := filepath.Join(home, ".multica", "profiles", "desktop-api.multica.ai", "daemon-"+time.Now().Format("2006-01-02")+".log")
 	if !strings.Contains(err.Error(), want) {
 		t.Errorf("error = %q, want it to name %q", err, want)
 	}

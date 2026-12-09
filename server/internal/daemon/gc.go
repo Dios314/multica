@@ -290,10 +290,7 @@ func (d *Daemon) gcWorkspaceIssues(ctx context.Context, workspaceID string, cand
 		chunkResults, err := d.client.GetIssueGCChecks(ctx, workspaceID, issueIDs[start:end])
 		if err != nil {
 			d.logger.Warn("gc: batch issue check failed",
-				"workspace", workspaceID,
-				"count", end-start,
-				"error", err,
-			)
+				withError(err, "workspace", workspaceID, "count", end-start)...)
 			continue
 		}
 		for issueID, result := range chunkResults {

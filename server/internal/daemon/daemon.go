@@ -760,6 +760,14 @@ type Daemon struct {
 	// Sticky for this process: a finished task can leave independent processes
 	// behind even after activeTasks reaches zero.
 	cleanupUnconfirmed atomic.Bool
+	// claimSeq, wakeupSeq, and taskSeq give every scheduling decision a
+	// monotonic per-process correlation id so daemon.log can reconstruct one
+	// claim/wakeup/dispatch chain without a server round trip. Diagnostic only.
+	claimSeq  atomic.Uint64
+	wakeupSeq atomic.Uint64
+	taskSeq   atomic.Uint64
+	// terminalReportSeq orders terminal-report attempts (primary and replay).
+	terminalReportSeq atomic.Uint64
 	// terminalHandoffBudget overrides terminalResultHandoffBudget in tests;
 	// zero uses the production constant.
 	terminalHandoffBudget time.Duration
@@ -1463,7 +1471,7 @@ func (d *Daemon) handleRuntimeGone(runtimeID string) {
 		// independently every DefaultWorkspaceSyncInterval, so a transient
 		// failure here is not a stuck state — just an extra wait.
 		d.logger.Warn("re-register after runtime gone failed",
-			"workspace_id", workspaceID, "error", err)
+			withError(err, "workspace_id", workspaceID)...)
 	}
 }
 
@@ -2069,7 +2077,7 @@ func (d *Daemon) reregisterWorkspaceAfterRuntimeGone(ctx context.Context, worksp
 	for _, rid := range newIDs {
 		if err := d.client.RecoverOrphans(ctx, rid); err != nil {
 			d.logger.Warn("recover-orphans after re-register failed",
-				"runtime_id", rid, "error", err)
+				withError(err, "runtime_id", rid)...)
 		}
 	}
 	return nil
@@ -2324,7 +2332,7 @@ func (d *Daemon) deregisterRuntimes() {
 	defer cancel()
 
 	if err := d.client.Deregister(ctx, runtimeIDs, nil); err != nil {
-		d.logger.Warn("failed to deregister runtimes on shutdown", "error", err)
+		d.logger.Warn("failed to deregister runtimes on shutdown", errorAttrs(err)...)
 	} else {
 		d.logger.Info("deregistered runtimes", "count", len(runtimeIDs))
 	}
@@ -3232,7 +3240,7 @@ func (d *Daemon) appendProfileRuntimes(ctx context.Context, workspaceID string, 
 		// Best-effort: never fail registration because profiles couldn't be
 		// fetched. An older server with no profiles route returns 404.
 		d.logger.Info("skip custom runtime profiles: fetch failed (continuing with built-in runtimes)",
-			"workspace_id", workspaceID, "error", err)
+			withError(err, "workspace_id", workspaceID)...)
 		return ""
 	}
 	if resp == nil {
@@ -3972,7 +3980,7 @@ func (d *Daemon) refreshTrackedWorkspaceSettings(ctx context.Context) {
 		_, err := d.refreshWorkspaceRepos(ctx, id)
 		ws.repoRefreshMu.Unlock()
 		if err != nil {
-			d.logger.Debug("workspace settings refresh failed", "workspace_id", id, "error", err)
+			d.logger.Debug("workspace settings refresh failed", withError(err, "workspace_id", id)...)
 		}
 	}
 }
@@ -4311,7 +4319,7 @@ func (d *Daemon) registerAfterDshProfileInstall(ctx context.Context) {
 	}
 	if err := d.syncWorkspacesFromAPI(ctx, false); err != nil {
 		d.logger.Warn("workspace sync after the DSH runtime profile install failed; "+
-			"the periodic sync is the backstop", "error", err)
+			"the periodic sync is the backstop", errorAttrs(err)...)
 	}
 }
 
@@ -4356,10 +4364,10 @@ func (d *Daemon) tryRenewToken(ctx context.Context) {
 			if d.cfg.Profile != "" {
 				loginHint = fmt.Sprintf("'multica login --profile %s'", d.cfg.Profile)
 			}
-			d.logger.Warn("auth token rejected by server — run "+loginHint+" to re-authenticate, then restart the daemon", "error", err)
+			d.logger.Warn("auth token rejected by server — run "+loginHint+" to re-authenticate, then restart the daemon", errorAttrs(err)...)
 			return
 		}
-		d.logger.Debug("token renewal failed; will retry on next cycle", "error", err)
+		d.logger.Debug("token renewal failed; will retry on next cycle", errorAttrs(err)...)
 		return
 	}
 	if resp.Renewed {
@@ -4404,7 +4412,7 @@ func (d *Daemon) workspaceSyncLoop(ctx context.Context) {
 	syncNow := func(reconcileProfiles bool) {
 		if err := d.syncWorkspacesFromAPI(ctx, reconcileProfiles); err != nil {
 			consecutiveFailures++
-			d.logger.Debug("workspace sync failed", "error", err)
+			d.logger.Debug("workspace sync failed", errorAttrs(err)...)
 		} else {
 			consecutiveFailures = 0
 		}
@@ -4520,7 +4528,7 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 		if currentIDs[id] {
 			if reconcileProfiles {
 				if err := d.refreshWorkspaceRuntimeProfiles(ctx, id); err != nil {
-					d.logger.Debug("workspace reconcile: profile refresh failed", "workspace_id", id, "error", err)
+					d.logger.Debug("workspace reconcile: profile refresh failed", withError(err, "workspace_id", id)...)
 				}
 			}
 			// Only intervene further if the workspace lost all of its
@@ -4533,7 +4541,7 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 			}
 			d.logger.Info("workspace has no runtimes; retrying registration", "workspace_id", id, "name", name)
 			if err := d.reregisterWorkspaceAfterRuntimeGone(ctx, id); err != nil {
-				d.logger.Warn("retry register failed", "workspace_id", id, "error", err)
+				d.logger.Warn("retry register failed", withError(err, "workspace_id", id)...)
 				continue
 			}
 			registered++
@@ -4607,7 +4615,7 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 			return nil
 		})
 		if err != nil {
-			d.logger.Error("failed to register runtimes", "workspace_id", id, "name", name, "error", err)
+			d.logger.Error("failed to register runtimes", withError(err, "workspace_id", id, "name", name)...)
 			continue
 		}
 
@@ -4622,7 +4630,7 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcileProfiles bo
 		// task timeout (2.5h) kicks in.
 		for _, rid := range runtimeIDs {
 			if err := d.client.RecoverOrphans(ctx, rid); err != nil {
-				d.logger.Warn("recover-orphans failed", "runtime_id", rid, "error", err)
+				d.logger.Warn("recover-orphans failed", withError(err, "runtime_id", rid)...)
 			}
 		}
 
@@ -4793,7 +4801,7 @@ func (d *Daemon) runHeartbeatTick(ctx context.Context, rid string) bool {
 				go d.handleRuntimeGone(rid)
 				return false
 			}
-			d.logger.Warn("heartbeat failed", "runtime_id", rid, "error", err)
+			d.logger.Warn("heartbeat failed", withError(err, "runtime_id", rid)...)
 		}
 		return ctx.Err() == nil && isTransientError(err)
 	}
@@ -4941,7 +4949,7 @@ func (d *Daemon) handlePendingWorkHint(runtimeID, kind string) {
 			go d.handleRuntimeGone(runtimeID)
 			return
 		}
-		d.logger.Debug("pending work hint heartbeat failed", "runtime_id", runtimeID, "kind", kind, "error", err)
+		d.logger.Debug("pending work hint heartbeat failed", withError(err, "runtime_id", runtimeID, "kind", kind)...)
 		return
 	}
 	if resp == nil {
@@ -5257,16 +5265,16 @@ func (d *Daemon) reportRuntimeResultWithRetry(ctx context.Context, kind, runtime
 		if errors.As(err, &reqErr) && reqErr.StatusCode >= 400 && reqErr.StatusCode < 500 {
 			d.logger.Error("runtime async report rejected — not retrying",
 				"kind", kind, "runtime_id", runtimeID, "request_id", requestID,
-				"status", reqErr.StatusCode, "error", err)
+				"http_status", reqErr.StatusCode, "error_class", httpErrorClass(reqErr.StatusCode))
 			return
 		}
 
 		d.logger.Warn("runtime async report failed — will retry",
-			"kind", kind, "runtime_id", runtimeID, "request_id", requestID,
-			"attempt", attempt+1, "error", err)
+			withError(err, "kind", kind, "runtime_id", runtimeID, "request_id", requestID,
+				"attempt", attempt+1)...)
 	}
 	d.logger.Error("runtime async report exhausted retries",
-		"kind", kind, "runtime_id", runtimeID, "request_id", requestID, "error", lastErr)
+		withError(lastErr, "kind", kind, "runtime_id", runtimeID, "request_id", requestID)...)
 }
 
 // handleUpdate performs the CLI update when triggered by the server via heartbeat.
@@ -5464,16 +5472,16 @@ func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, upd
 		if errors.As(err, &reqErr) && reqErr.StatusCode >= 400 && reqErr.StatusCode < 500 {
 			d.logger.Error("CLI update report rejected — not retrying",
 				"runtime_id", runtimeID, "update_id", updateID,
-				"status", reqErr.StatusCode, "error", err)
+				"http_status", reqErr.StatusCode, "error_class", httpErrorClass(reqErr.StatusCode))
 			return err
 		}
 
 		d.logger.Warn("CLI update report failed — will retry",
-			"runtime_id", runtimeID, "update_id", updateID,
-			"attempt", attempt+1, "error", err)
+			withError(err, "runtime_id", runtimeID, "update_id", updateID,
+				"attempt", attempt+1)...)
 	}
 	d.logger.Error("CLI update report exhausted retries",
-		"runtime_id", runtimeID, "update_id", updateID, "error", lastErr)
+		withError(lastErr, "runtime_id", runtimeID, "update_id", updateID)...)
 	return lastErr
 }
 
@@ -5691,10 +5699,17 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 		if pollerCtx.Err() != nil {
 			return
 		}
+		claimSeq := d.claimSeq.Add(1)
 
 		runtimeIDs := d.allRuntimeIDs()
 		if len(runtimeIDs) == 0 {
-			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
+			delay := d.cfg.PollInterval
+			d.logger.Info("claim skipped",
+				"claim_seq", claimSeq,
+				"reason", "no_live_runtimes",
+				"retry_in_ms", delay.Milliseconds(),
+			)
+			if err := sleepWithContextOrWakeup(pollerCtx, delay, wakeup); err != nil {
 				return
 			}
 			continue
@@ -5706,7 +5721,33 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 		if slotWait <= 0 {
 			slotWait = taskSlotWaitTimeout
 		}
+		waitLogged := len(sem) == 0
+		waitStart := time.Now()
+		if waitLogged {
+			d.logger.Info("claim capacity wait start",
+				"claim_seq", claimSeq,
+				"available_slots", 0,
+				"max_slots", d.cfg.MaxConcurrentTasks,
+				"wait_timeout_ms", slotWait.Milliseconds(),
+			)
+		}
 		slot, acquired, woke, err := waitForTaskSlot(pollerCtx, sem, wakeup, slotWait)
+		if waitLogged {
+			result := "acquired"
+			if err != nil {
+				result = "canceled"
+			} else if !acquired {
+				result = "timeout"
+				if woke {
+					result = "wakeup"
+				}
+			}
+			d.logger.Info("claim capacity wait end",
+				"claim_seq", claimSeq,
+				"result", result,
+				"waited_ms", time.Since(waitStart).Milliseconds(),
+			)
+		}
 		if err != nil {
 			return
 		}
@@ -5714,7 +5755,13 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			if woke {
 				continue
 			}
-			if err := sleepWithContextOrWakeup(pollerCtx, capacityBackoff(d.cfg.PollInterval), wakeup); err != nil {
+			backoff := capacityBackoff(d.cfg.PollInterval)
+			d.logger.Info("claim skipped",
+				"claim_seq", claimSeq,
+				"reason", "no_capacity_slot",
+				"retry_in_ms", backoff.Milliseconds(),
+			)
+			if err := sleepWithContextOrWakeup(pollerCtx, backoff, wakeup); err != nil {
 				return
 			}
 			continue
@@ -5725,7 +5772,13 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 		// the process (paired with the re-check in tryAutoUpdate).
 		if !d.tryEnterClaim() {
 			releaseSlots(slots)
-			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
+			delay := d.cfg.PollInterval
+			d.logger.Info("claim skipped",
+				"claim_seq", claimSeq,
+				"reason", "update_barrier",
+				"retry_in_ms", delay.Milliseconds(),
+			)
+			if err := sleepWithContextOrWakeup(pollerCtx, delay, wakeup); err != nil {
 				return
 			}
 			continue
@@ -5736,6 +5789,13 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 		// queued task until the TTL (#7452). Intersect with the live runtime set
 		// so a runtime deleted since it was woken (#7969) is never force-rechecked.
 		forceRecheck := d.filterLiveRuntimes(d.drainWokenRuntimes())
+		claimStart := time.Now()
+		d.logger.Info("claim cycle start",
+			"claim_seq", claimSeq,
+			"runtime_count", len(runtimeIDs),
+			"slots", len(slots),
+			"force_recheck_runtimes", forceRecheck,
+		)
 		claimResult, err := d.claimTasksWSFirst(pollerCtx, d.cfg.DaemonID, runtimeIDs, len(slots), forceRecheck...)
 		if err != nil {
 			d.exitClaim()
@@ -5748,7 +5808,18 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 				d.noteWokenRuntime(rid)
 			}
 			if pollerCtx.Err() == nil {
-				d.logger.Warn("batch claim failed", "error", err)
+				class, httpStatus := classifyDaemonError(err)
+				delay := d.cfg.PollInterval
+				d.logger.Warn("claim cycle failed",
+					"claim_seq", claimSeq,
+					"error_class", class,
+					"http_status", httpStatus,
+					"duration_ms", time.Since(claimStart).Milliseconds(),
+					"runtime_count", len(runtimeIDs),
+					"slots", len(slots),
+					"force_recheck_runtimes", forceRecheck,
+					"retry_in_ms", delay.Milliseconds(),
+				)
 			}
 			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
 				return
@@ -5756,6 +5827,19 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			continue
 		}
 		tasks := claimResult.Tasks
+		resultAttrs := []any{
+			"claim_seq", claimSeq,
+			"task_count", len(tasks),
+			"empty_claim", len(tasks) == 0,
+			"transport", claimResult.transport,
+			"claim_poll_hint_supported", claimResult.ClaimPollHintSupported,
+			"next_deferred_task_after_ms", claimResult.NextDeferredTaskAfterMillis,
+			"duration_ms", time.Since(claimStart).Milliseconds(),
+		}
+		if claimResult.ForceRecheckedRuntimeIDs != nil {
+			resultAttrs = append(resultAttrs, "force_rechecked_runtime_ids", *claimResult.ForceRecheckedRuntimeIDs)
+		}
+		d.logger.Info("claim cycle result", resultAttrs...)
 
 		// Re-filter before consuming so a runtime deleted during the in-flight
 		// claim is dropped from the re-note rather than re-forced next cycle.
@@ -5778,7 +5862,13 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			if taskTarget == "" && t.DocID != "" {
 				taskTarget = "doc:" + t.DocID
 			}
-			d.logger.Info("task received", "task", t.ID, "target", taskTarget)
+			d.logger.Info("task dispatched",
+				"task", t.ID,
+				"target", taskTarget,
+				"claim_seq", claimSeq,
+				"task_seq", d.taskSeq.Add(1),
+				"slot", slot,
+			)
 			// Held before the next claim can run, so a recovery claim never
 			// asks the server to redeliver a task this process already has.
 			d.holdTask(t.ID)
@@ -5812,9 +5902,22 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 		// a missed-event safety net and can run less often. Claim errors retain
 		// the configured fallback cadence above.
 		if dispatched > 0 && dispatched == len(slots) {
+			d.logger.Info("claim poll scheduled",
+				"claim_seq", claimSeq,
+				"delay_ms", 0,
+				"reason", "slots_filled",
+				"dispatched", dispatched,
+			)
 			continue
 		}
-		if err := sleepWithContextOrWakeup(pollerCtx, d.taskClaimPollInterval(claimResult), wakeup); err != nil {
+		delay, reason := d.taskClaimPollPlan(claimResult)
+		d.logger.Info("claim poll scheduled",
+			"claim_seq", claimSeq,
+			"delay_ms", delay.Milliseconds(),
+			"reason", reason,
+			"dispatched", dispatched,
+		)
+		if err := sleepWithContextOrWakeup(pollerCtx, delay, wakeup); err != nil {
 			return
 		}
 	}
@@ -5928,7 +6031,25 @@ func (d *Daemon) hasPendingForceRecheck() bool {
 // jitter keeps the default below the server's 3-minute empty-claim cache TTL
 // while preventing an idle fleet from polling in lockstep.
 func (d *Daemon) taskClaimPollInterval(result claimTasksResult) time.Duration {
-	interval := d.baseTaskClaimPollInterval(result)
+	interval, _ := d.taskClaimPollPlan(result)
+	return interval
+}
+
+// taskClaimPollPlan returns the next safety-poll delay together with the rule
+// that picked it, so the scheduled delay in daemon.log is explainable rather
+// than a bare number. The duration is identical to taskClaimPollInterval.
+func (d *Daemon) taskClaimPollPlan(result claimTasksResult) (interval time.Duration, reason string) {
+	interval = d.baseTaskClaimPollInterval(result)
+	reason = "http_fallback_cadence"
+	if d.wsRPC.supportsRPCV1() && result.ClaimedOverWS && result.ClaimPollHintSupported {
+		reason = "ws_safety_interval"
+		if result.NextDeferredTaskAfterMillis > 0 {
+			untilDeferred := time.Duration(result.NextDeferredTaskAfterMillis) * time.Millisecond
+			if untilDeferred < interval {
+				reason = "deferred_task_deadline"
+			}
+		}
+	}
 	// A forced claim that claimed work while a force-recheck hint is still
 	// pending (#7452) must not wait out the long WS safety interval: the
 	// server keeps a runtime forced while it still has candidates, and the
@@ -5944,9 +6065,10 @@ func (d *Daemon) taskClaimPollInterval(result claimTasksResult) time.Duration {
 	if len(result.Tasks) > 0 && d.hasPendingForceRecheck() {
 		if poll := d.normalTaskClaimPollInterval(); interval > poll {
 			interval = poll
+			reason = "force_recheck_cap"
 		}
 	}
-	return interval
+	return interval, reason
 }
 
 func (d *Daemon) normalTaskClaimPollInterval() time.Duration {
@@ -6108,7 +6230,8 @@ func (d *Daemon) watchTaskCancellation(ctx context.Context, taskID string, pollI
 				return false
 			}
 			if err != nil {
-				taskLog.Info("task gone server-side, interrupting agent", "error", err)
+				class, httpStatus := classifyDaemonError(err)
+				taskLog.Info("task gone server-side, interrupting agent", "error_class", class, "http_status", httpStatus)
 			} else {
 				taskLog.Info("task reached terminal state server-side, interrupting agent", "status", status)
 			}
@@ -6158,7 +6281,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 			errorMessage:  "runtime went offline before the run started",
 			failureReason: taskfailure.ReasonRuntimeOffline.String(),
 		}); err != nil {
-			d.logger.Error("fail task callback failed", "task", task.ID, "error", err)
+			logTerminalReportDeliveryError(d.logger, "fail task callback failed", task.ID, err)
 		}
 		return
 	}
@@ -6264,7 +6387,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 	if errors.Is(err, errStartClaimRejected) {
 		// The row belongs to another claim (or is terminal). A task-id-only
 		// failure callback from this stale delivery could kill its new owner.
-		taskLog.Info("discarding rejected start claim", "error", err)
+		taskLog.Info("discarding rejected start claim", errorAttrs(err)...)
 		return
 	}
 	if result.FailureReason == taskfailure.ReasonProcessCleanupUnconfirmed.String() && err != nil {
@@ -6284,7 +6407,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 	// under-reports billing.
 	if len(result.Usage) > 0 {
 		if usageErr := d.client.ReportTaskUsage(finalCtx, task.ID, result.Usage); usageErr != nil {
-			taskLog.Warn("report task usage failed", "error", usageErr)
+			taskLog.Warn("report task usage failed", errorAttrs(usageErr)...)
 		}
 	}
 
@@ -6308,7 +6431,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 		// pointer (MUL-8188).
 		ack := taskCancelAcknowledgement(result, err, provider)
 		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, ack); ackErr != nil {
-			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
+			taskLog.Warn("cancel ack failed; server sweeper will finalize", errorAttrs(ackErr)...)
 		}
 		return
 	default:
@@ -6333,7 +6456,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 			failureReason:    taskRunFailureReason(err),
 			retiredSessionID: result.RetiredSessionID,
 		}); failErr != nil {
-			taskLog.Error("fail task callback failed", "error", failErr)
+			logTerminalReportDeliveryError(taskLog, "fail task callback failed", task.ID, failErr)
 		}
 		return
 	}
@@ -6346,8 +6469,13 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 	// anyway. Reuse shouldInterruptAgent so this guard honors the same
 	// signals as the in-flight watcher.
 	if status, err := d.client.GetTaskStatus(finalCtx, task.ID); shouldInterruptAgent(status, err) {
-		taskLog.Info("task cancelled during execution, discarding result",
-			"status", status, "error", err, "branch_name", result.BranchName)
+		attrs := []any{"status", status, "branch_name", result.BranchName}
+		if err != nil {
+			class, httpStatus := classifyDaemonError(err)
+			attrs = append(attrs, "error_class", class, "http_status", httpStatus)
+		}
+		taskLog.Info("task cancelled during execution, discarding result", attrs...)
+		d.logTaskDisposition(taskLog, "cancelled_discarded")
 		// Same contract as the poll-cancelled path above: the transcript is
 		// flushed, so let the server settle its deferred chat finalization, and
 		// carry the finalized branch so cancelled work stays discoverable. No
@@ -6358,7 +6486,7 @@ func (d *Daemon) handleTask(ctx context.Context, task Task, slot *taskSlotLease)
 		// authoritative channel and a stale run's late ack must not touch
 		// them.
 		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, taskCancelAcknowledgement(result, nil, provider)); ackErr != nil {
-			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
+			taskLog.Warn("cancel ack failed; server sweeper will finalize", errorAttrs(ackErr)...)
 		}
 		return
 	}
@@ -6578,7 +6706,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 			errorMessage:  err.Error(),
 			failureReason: "local_directory_error",
 		}); failErr != nil {
-			taskLog.Error("fail task after local_directory resolve error", "error", failErr)
+			logTerminalReportDeliveryError(taskLog, "fail task after local_directory resolve error", task.ID, failErr)
 		}
 		return nil, true
 	}
@@ -6597,7 +6725,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 			errorMessage:  err.Error(),
 			failureReason: "local_directory_error",
 		}); failErr != nil {
-			taskLog.Error("fail task after local_directory mode check", "error", failErr)
+			logTerminalReportDeliveryError(taskLog, "fail task after local_directory mode check", task.ID, failErr)
 		}
 		return nil, true
 	}
@@ -6613,7 +6741,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 			errorMessage:  err.Error(),
 			failureReason: failureReason,
 		}); failErr != nil {
-			taskLog.Error("fail task after local_directory validation error", "error", failErr)
+			logTerminalReportDeliveryError(taskLog, "fail task after local_directory validation error", task.ID, failErr)
 		}
 	}
 	if err := validateLocalPath(assignment.AbsPath); err != nil {
@@ -6773,7 +6901,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 				finalCtx, finalCancel := context.WithTimeout(context.WithoutCancel(ctx), terminalTaskReportTimeout)
 				defer finalCancel()
 				if status, statusErr := d.client.GetTaskStatus(finalCtx, task.ID); shouldInterruptAgent(status, statusErr) {
-					taskLog.Info("local_directory: wait aborted by server-side terminal state", "status", status, "error", statusErr)
+					taskLog.Info("local_directory: wait aborted by server-side terminal state", withError(statusErr, "status", status)...)
 					return nil, true
 				}
 				failureReason = taskfailure.ReasonRuntimeRecovery.String()
@@ -6786,7 +6914,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 			errorMessage:  errorMessage,
 			failureReason: failureReason,
 		}); failErr != nil {
-			taskLog.Error("fail task after local_directory lock cancel", "error", failErr)
+			logTerminalReportDeliveryError(taskLog, "fail task after local_directory lock cancel", task.ID, failErr)
 		}
 		return nil, true
 	}
@@ -6814,6 +6942,7 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 // the next chat turn to resume there rather than start over and "forget"
 // the conversation.
 func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result TaskResult, taskLog *slog.Logger) {
+	d.logTaskDisposition(taskLog, result.Status)
 	switch result.Status {
 	case "completed":
 		taskLog.Info("task completed", "status", result.Status)
@@ -6831,11 +6960,23 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 		if err == nil {
 			return
 		}
+		var ackDeleteErr *terminalReportAckDeleteError
+		if errors.As(err, &ackDeleteErr) {
+			taskLog.Error("terminal report acknowledged; local outbox cleanup pending",
+				"outbox", "retained_for_replay",
+				"error", ackDeleteErr.err,
+			)
+			return
+		}
 		// The original completion is already durable. Never overwrite it with a
 		// synthetic failure: a temporary auth/config skew can make a 4xx recover
 		// after restart just as a transport outage can make a 5xx recover, and the
 		// user's successful output must remain authoritative in both cases.
-		taskLog.Error("complete task callback not acknowledged; durable report remains queued", "error", err)
+		class, status := classifyDaemonError(err)
+		taskLog.Error("complete task callback not acknowledged; durable report remains queued",
+			"error_class", class,
+			"http_status", status,
+		)
 	default:
 		failureReason := result.FailureReason
 		if failureReason == "" {
@@ -6873,7 +7014,19 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 			sessionRolloutMissing: result.SessionRolloutMissing,
 			retiredSessionID:      result.RetiredSessionID,
 		}); err != nil {
-			taskLog.Error("report failed task failed", "error", err)
+			var ackDeleteErr *terminalReportAckDeleteError
+			if errors.As(err, &ackDeleteErr) {
+				taskLog.Error("terminal report acknowledged; local outbox cleanup pending",
+					"outbox", "retained_for_replay",
+					"error", ackDeleteErr.err,
+				)
+			} else {
+				class, status := classifyDaemonError(err)
+				taskLog.Error("report failed task failed",
+					"error_class", class,
+					"http_status", status,
+				)
+			}
 		}
 	}
 }
@@ -6893,8 +7046,14 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 	if _, err := persistedTerminalReport(report, time.Now()); err != nil {
 		return err
 	}
+	kind, _ := terminalReportKindName(report.kind)
 	release, ok := d.beginTerminalReportDelivery(report.taskID)
 	if !ok {
+		d.logger.Warn("terminal report attempt skipped",
+			"task", report.taskID,
+			"kind", kind,
+			"reason", "delivery_already_in_flight",
+		)
 		return fmt.Errorf("terminal task report for %s is already being delivered", report.taskID)
 	}
 	defer release()
@@ -6915,10 +7074,21 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 		}
 	}
 
+	attemptSeq := d.terminalReportSeq.Add(1)
+	attemptStart := time.Now()
+	d.logger.Info("terminal report attempt",
+		"task", report.taskID,
+		"kind", kind,
+		"attempt_seq", attemptSeq,
+		"source", "primary",
+		"persisted", persisted,
+		"retry_schedule_len", len(defaultTerminalRetrySchedule),
+	)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), terminalTaskReportTimeout)
 	defer cancel()
 	err := d.sendTerminalTaskReport(ctx, report, defaultTerminalRetrySchedule)
 	if err != nil {
+		class, status := classifyDaemonError(err)
 		quarantined := false
 		if persisted {
 			item := pendingTerminalTaskReport{fileName: terminalReportFileName(report.taskID), report: report}
@@ -6927,17 +7097,118 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 		if persisted && !quarantined {
 			d.signalTerminalReportReplay()
 		}
+		outbox := "not_persisted"
+		switch {
+		case quarantined:
+			outbox = "failed_queue"
+		case persisted:
+			outbox = "pending_replay"
+		}
+		d.logger.Warn("terminal report result",
+			"task", report.taskID,
+			"kind", kind,
+			"attempt_seq", attemptSeq,
+			"source", "primary",
+			"result", "failed",
+			"error_class", class,
+			"http_status", status,
+			"outbox", outbox,
+			"duration_ms", time.Since(attemptStart).Milliseconds(),
+		)
 		return err
 	}
 	if !persisted {
+		d.logger.Info("terminal report result",
+			"task", report.taskID,
+			"kind", kind,
+			"attempt_seq", attemptSeq,
+			"source", "primary",
+			"result", "acknowledged",
+			"outbox", "not_persisted",
+			"duration_ms", time.Since(attemptStart).Milliseconds(),
+		)
 		return nil
 	}
 	item := pendingTerminalTaskReport{fileName: terminalReportFileName(report.taskID), report: report}
 	if err := d.terminalReports.acknowledge(item); err != nil {
 		d.signalTerminalReportReplay()
-		return fmt.Errorf("acknowledge terminal task report: %w", err)
+		d.logger.Error("terminal outbox delete failed after server acknowledgement",
+			"task", report.taskID,
+			"kind", kind,
+			"attempt_seq", attemptSeq,
+			"result", "acknowledged",
+			"outbox", "retained_for_replay",
+			"error", err,
+		)
+		return &terminalReportAckDeleteError{err: err}
 	}
+	d.logger.Info("terminal report result",
+		"task", report.taskID,
+		"kind", kind,
+		"attempt_seq", attemptSeq,
+		"source", "primary",
+		"result", "acknowledged",
+		"outbox", "removed",
+		"duration_ms", time.Since(attemptStart).Milliseconds(),
+	)
 	return nil
+}
+
+// terminalReportAckDeleteError reports that the server accepted the terminal
+// report but the local outbox copy could not be removed. Delivery succeeded;
+// only local cleanup is pending, so callers must not describe the report as
+// unacknowledged or merely queued.
+type terminalReportAckDeleteError struct {
+	err error
+}
+
+func (e *terminalReportAckDeleteError) Error() string {
+	return "terminal report acknowledged but local outbox copy was not removed: " + e.err.Error()
+}
+
+func (e *terminalReportAckDeleteError) Unwrap() error { return e.err }
+
+// logTaskDisposition records execution and process-disposition evidence for a
+// finished task. Process disposition is deliberately not an execution verdict:
+// not_observed means this daemon holds no reclamation evidence either way, never
+// that leftover processes were ruled out. A task parked on a local_directory
+// mutex has no disposition yet and is not logged through this path.
+func (d *Daemon) logTaskDisposition(taskLog *slog.Logger, executionStatus string) {
+	processDisposition := "not_observed"
+	cleanupUnconfirmed := d.cleanupUnconfirmed.Load()
+	switch {
+	case executionStatus == "cleanup_unconfirmed":
+		processDisposition = "reclamation_unconfirmed"
+	case cleanupUnconfirmed:
+		processDisposition = "prior_reclamation_unconfirmed"
+	}
+	taskLog.Info("task disposition",
+		"execution_status", executionStatus,
+		"process_disposition", processDisposition,
+		"cleanup_unconfirmed_sticky", cleanupUnconfirmed,
+	)
+}
+
+// logTerminalReportDeliveryError records a terminal-report failure without
+// err.Error(): requestError embeds up to 4 KiB of response body. A local
+// outbox delete failure after the server acknowledged delivery is reported as
+// exactly that, never as an undelivered or merely queued report.
+func logTerminalReportDeliveryError(logger *slog.Logger, message, taskID string, err error) {
+	var ackDeleteErr *terminalReportAckDeleteError
+	if errors.As(err, &ackDeleteErr) {
+		logger.Error("terminal report acknowledged; local outbox cleanup pending",
+			"task", taskID,
+			"outbox", "retained_for_replay",
+			"error", ackDeleteErr.err,
+		)
+		return
+	}
+	class, status := classifyDaemonError(err)
+	logger.Error(message,
+		"task", taskID,
+		"error_class", class,
+		"http_status", status,
+	)
 }
 
 func (d *Daemon) beginTerminalReportDelivery(taskID string) (func(), bool) {
@@ -7977,7 +8248,7 @@ func (d *Daemon) startTaskPrepareLeaseExtender(ctx context.Context, task Task, t
 				err := d.client.ExtendTaskPrepareLease(reqCtx, task.RuntimeID, task.ID)
 				reqCancel()
 				if err != nil {
-					taskLog.Warn("extend task prepare lease failed", "error", err)
+					taskLog.Warn("extend task prepare lease failed", errorAttrs(err)...)
 				}
 			}
 		}
@@ -8400,7 +8671,7 @@ func (d *Daemon) reportTaskNotice(ctx context.Context, taskID, notice string, ms
 	reportCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := d.client.ReportTaskMessages(reportCtx, taskID, []TaskMessageData{message}); err != nil {
-		taskLog.Warn("failed to report task notice", "error", err)
+		taskLog.Warn("failed to report task notice", errorAttrs(err)...)
 	}
 }
 
@@ -10641,7 +10912,7 @@ func (d *Daemon) startUsageFlush(ctx context.Context, taskID string, live *atomi
 				if err := d.client.ReportTaskUsageSnapshot(context.WithoutCancel(ctx), taskID, entries); err != nil {
 					// Not fatal — the terminal report carries the run's usage
 					// again if a flush is lost.
-					taskLog.Warn("live usage flush failed", "error", err)
+					taskLog.Warn("live usage flush failed", errorAttrs(err)...)
 					continue
 				}
 				reported = key
@@ -10910,7 +11181,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			if len(toSend) > 0 {
 				sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				if err := d.client.ReportTaskMessages(sendCtx, taskID, toSend); err != nil {
-					taskLog.Debug("failed to report task messages", "error", err)
+					taskLog.Debug("failed to report task messages", errorAttrs(err)...)
 				} else {
 					taskLog.Debug("reported task messages", "count", len(toSend), "last_seq", toSend[len(toSend)-1].Seq)
 				}
@@ -10999,7 +11270,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 							pinCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 							defer cancel()
 							if err := d.client.PinTaskSession(pinCtx, taskID, sid, wd); err != nil {
-								taskLog.Debug("pin session failed", "error", err)
+								taskLog.Debug("pin session failed", errorAttrs(err)...)
 							}
 						}()
 					}

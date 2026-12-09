@@ -1,0 +1,799 @@
+package daemonlog
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeClock is a mutex-guarded manual clock.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func newFakeClock(t time.Time) *fakeClock { return &fakeClock{t: t} }
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) Set(t time.Time) {
+	c.mu.Lock()
+	c.t = t
+	c.mu.Unlock()
+}
+
+func (c *fakeClock) Add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// memSink is an in-memory implementation of the injectable file opener.
+type memSink struct {
+	mu         sync.Mutex
+	files      map[string]*bytes.Buffer
+	gate       chan struct{} // when non-nil, writes block until it is closed
+	failWrites int
+	openErr    error
+	discard    bool // count writes without retaining content
+}
+
+func newMemSink() *memSink { return &memSink{files: map[string]*bytes.Buffer{}} }
+
+func (s *memSink) OpenFile(path string) (io.WriteCloser, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.openErr != nil {
+		return nil, s.openErr
+	}
+	name := filepath.Base(path)
+	if s.files[name] == nil {
+		s.files[name] = &bytes.Buffer{}
+	}
+	return &memFile{sink: s, name: name}, nil
+}
+
+func (s *memSink) Block() {
+	s.mu.Lock()
+	s.gate = make(chan struct{})
+	s.mu.Unlock()
+}
+
+func (s *memSink) Release() {
+	s.mu.Lock()
+	if s.gate != nil {
+		close(s.gate)
+		s.gate = nil
+	}
+	s.mu.Unlock()
+}
+
+func (s *memSink) SetFailWrites(n int) {
+	s.mu.Lock()
+	s.failWrites = n
+	s.mu.Unlock()
+}
+
+func (s *memSink) SetOpenErr(err error) {
+	s.mu.Lock()
+	s.openErr = err
+	s.mu.Unlock()
+}
+
+// Discard makes Writes count-only, so a high-volume measurement test does not
+// retain every line in memory.
+func (s *memSink) Discard() {
+	s.mu.Lock()
+	s.discard = true
+	s.mu.Unlock()
+}
+
+func (s *memSink) contents(t *testing.T, name string) string {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.files[name] == nil {
+		return ""
+	}
+	return s.files[name].String()
+}
+
+type memFile struct {
+	sink *memSink
+	name string
+}
+
+var errInjected = errors.New("injected write failure")
+
+func (f *memFile) Write(p []byte) (int, error) {
+	f.sink.mu.Lock()
+	gate := f.sink.gate
+	f.sink.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	f.sink.mu.Lock()
+	defer f.sink.mu.Unlock()
+	if f.sink.failWrites > 0 {
+		f.sink.failWrites--
+		return 0, errInjected
+	}
+	if f.sink.discard {
+		return len(p), nil
+	}
+	if f.sink.files[f.name] == nil {
+		f.sink.files[f.name] = &bytes.Buffer{}
+	}
+	return f.sink.files[f.name].Write(p)
+}
+
+func (f *memFile) Close() error { return nil }
+
+var tz = time.FixedZone("CST", 8*3600)
+
+func localDate(y int, m time.Month, d int) time.Time {
+	return time.Date(y, m, d, 0, 0, 0, 0, tz)
+}
+
+func newTestWriter(t *testing.T, dir string, clock *fakeClock, sink *memSink, health io.Writer, mutate func(*Config)) *Writer {
+	t.Helper()
+	cfg := Config{
+		Dir:      dir,
+		Location: tz,
+		Now:      clock.Now,
+		OpenFile: sink.OpenFile,
+		Health:   health,
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	return w
+}
+
+func flush(t *testing.T, w *Writer) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := w.Flush(ctx); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+}
+
+func line(seq uint64) []byte {
+	return []byte(fmt.Sprintf("line-event_seq=%d\n", seq))
+}
+
+func TestWritesDailyFile(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	w := newTestWriter(t, dir, clock, sink, io.Discard, nil)
+
+	w.Enqueue(1, line(1))
+	w.Enqueue(2, line(2))
+	flush(t, w)
+
+	got := sink.contents(t, "daemon-2026-12-08.log")
+	if want := "line-event_seq=1\nline-event_seq=2\n"; got != want {
+		t.Fatalf("file contents = %q, want %q", got, want)
+	}
+	st := w.Stats()
+	if st.Written != 2 || st.Dropped != 0 || st.ActiveDate != "2026-12-08" {
+		t.Fatalf("stats = %+v", st)
+	}
+}
+
+func TestRotationAtMidnightRoutesNewDay(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(23 * time.Hour))
+	sink := newMemSink()
+	w := newTestWriter(t, dir, clock, sink, io.Discard, nil)
+
+	w.Enqueue(1, line(1))
+	flush(t, w)
+
+	clock.Add(2 * time.Hour) // 2026-12-09 01:00
+	w.Enqueue(2, line(2))
+	flush(t, w)
+
+	if got := sink.contents(t, "daemon-2026-12-08.log"); !strings.Contains(got, "event_seq=1") {
+		t.Fatalf("day1 file lost its record: %q", got)
+	}
+	if got := sink.contents(t, "daemon-2026-12-09.log"); !strings.Contains(got, "event_seq=2") {
+		t.Fatalf("day2 file missing record: %q", got)
+	}
+}
+
+func TestNoLogMidnightStillRotatesAndCleans(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "daemon-2026-10-01.log")
+	if err := os.WriteFile(old, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	clock := newFakeClock(localDate(2026, 12, 9).Add(10 * time.Hour))
+	sink := newMemSink()
+	w := newTestWriter(t, dir, clock, sink, io.Discard, nil)
+
+	// Day change with no records at all: housekeeping still runs.
+	clock.Add(24 * time.Hour)
+	flush(t, w)
+
+	if st := w.Stats(); st.ActiveDate != "2026-12-10" {
+		t.Fatalf("active date = %q, want 2026-12-10", st.ActiveDate)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("expired archive not removed on no-log midnight: %v", err)
+	}
+}
+
+func TestStartupCompensationCleansExpiredArchives(t *testing.T) {
+	dir := t.TempDir()
+	// now = 2026-12-09 00:00 local.
+	now := localDate(2026, 12, 9)
+	for _, name := range []string{
+		"daemon-2026-11-07.log", // latest event < 2026-11-08 00:00; +30d = 2026-12-08 00:00 < now -> delete
+		"daemon-2026-11-08.log", // latest event < 2026-11-09 00:00; +30d = 2026-12-09 00:00 == now -> keep (conservative boundary)
+		"daemon.log",            // legacy, not owned
+		"daemon.err.log",        // crash sink, not owned
+		"other-2020-01-01.log",  // not owned
+		"daemon-2020-01-01.log.gz",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clock := newFakeClock(now)
+	sink := newMemSink()
+	w := newTestWriter(t, dir, clock, sink, io.Discard, nil)
+
+	if _, err := os.Stat(filepath.Join(dir, "daemon-2026-11-07.log")); !os.IsNotExist(err) {
+		t.Fatalf("archive older than the conservative boundary was not deleted: %v", err)
+	}
+	for _, name := range []string{
+		"daemon-2026-11-08.log", "daemon.log", "daemon.err.log",
+		"other-2020-01-01.log", "daemon-2020-01-01.log.gz",
+	} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("%s must be kept: %v", name, err)
+		}
+	}
+	if st := w.Stats(); st.Removed != 1 || st.CleanupErrors != 0 {
+		t.Fatalf("stats = %+v", st)
+	}
+}
+
+func TestRetentionBoundary(t *testing.T) {
+	base := localDate(2026, 12, 9)
+	cases := []struct {
+		name string
+		now  time.Time
+		day  string
+		keep bool
+	}{
+		{"exactly_30d_kept", base, "2026-11-08", true}, // boundary equality
+		{"just_over_30d_deleted", base.Add(time.Millisecond), "2026-11-08", false},
+		{"29d_kept", base.Add(-24 * time.Hour), "2026-11-08", true},
+		{"30d_kept", base.Add(-time.Millisecond), "2026-11-08", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "daemon-"+tc.day+".log")
+			if err := os.WriteFile(path, []byte("x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			clock := newFakeClock(tc.now)
+			sink := newMemSink()
+			_ = newTestWriter(t, dir, clock, sink, io.Discard, nil)
+			_, err := os.Stat(path)
+			if tc.keep && err != nil {
+				t.Fatalf("expected keep, stat err = %v", err)
+			}
+			if !tc.keep && !os.IsNotExist(err) {
+				t.Fatalf("expected delete, err = %v", err)
+			}
+		})
+	}
+}
+
+func TestForwardAndBackwardClockJumps(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 10).Add(9 * time.Hour))
+	sink := newMemSink()
+	w := newTestWriter(t, dir, clock, sink, io.Discard, nil)
+
+	w.Enqueue(1, line(1))
+	flush(t, w)
+	// Forward jump of two days: day 12 is active; day 10/11 remain.
+	clock.Add(48 * time.Hour)
+	w.Enqueue(2, line(2))
+	flush(t, w)
+	// Backward jump to day 11: appends to day 11's file, deletes nothing.
+	clock.Set(localDate(2026, 12, 11).Add(3 * time.Hour))
+	w.Enqueue(3, line(3))
+	flush(t, w)
+
+	for name, want := range map[string]string{
+		"daemon-2026-12-10.log": "event_seq=1",
+		"daemon-2026-12-12.log": "event_seq=2",
+		"daemon-2026-12-11.log": "event_seq=3",
+	} {
+		if got := sink.contents(t, name); !strings.Contains(got, want) {
+			t.Fatalf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if st := w.Stats(); st.ActiveDate != "2026-12-11" {
+		t.Fatalf("active date = %q", st.ActiveDate)
+	}
+}
+
+func TestQueueExhaustionDropsWithSeqRangeAndRecovers(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	var health bytes.Buffer
+	var healthMu sync.Mutex
+	healthWriter := writerFunc(func(p []byte) (int, error) {
+		healthMu.Lock()
+		defer healthMu.Unlock()
+		return health.Write(p)
+	})
+	w := newTestWriter(t, dir, clock, sink, healthWriter, func(c *Config) {
+		c.MaxQueueEntries = 8
+		c.BatchMaxEntries = 8
+		c.WarnInterval = time.Millisecond
+	})
+
+	sink.Block() // writer blocks on the first batch, filling the queue
+	w.Enqueue(1, line(1))
+	// Give the writer goroutine a moment to pick up entry 1 and block.
+	waitFor(t, func() bool { return sinkHasOpenBlockedWrite(sink) })
+	for seq := uint64(2); seq <= 20; seq++ {
+		w.Enqueue(seq, line(seq))
+	}
+	st := w.Stats()
+	if st.Dropped != 12 {
+		t.Fatalf("dropped = %d, want 12 (stats %+v)", st.Dropped, st)
+	}
+	if st.DroppedSeqMin != 9 || st.DroppedSeqMax != 20 {
+		t.Fatalf("dropped seq range = [%d,%d], want [9,20]", st.DroppedSeqMin, st.DroppedSeqMax)
+	}
+
+	sink.Release()
+	flush(t, w)
+	if st := w.Stats(); st.Written != 8 || st.Dropped != 12 {
+		t.Fatalf("after flush stats = %+v", st)
+	}
+	content := sink.contents(t, "daemon-2026-12-08.log")
+	for seq := 1; seq <= 8; seq++ {
+		if !strings.Contains(content, fmt.Sprintf("event_seq=%d", seq)) {
+			t.Fatalf("accepted record %d missing from file", seq)
+		}
+	}
+	healthMu.Lock()
+	warned := health.String()
+	healthMu.Unlock()
+	if !strings.Contains(warned, "queue exhausted") || !strings.Contains(warned, "dropped_seq=[9,") ||
+		!strings.Contains(warned, "queue_entries=") || !strings.Contains(warned, "active_date=2026-12-08") {
+		t.Fatalf("warning = %q", warned)
+	}
+	if strings.Contains(warned, "event_seq=") || strings.Contains(warned, "line-event") {
+		t.Fatalf("warning leaked record content: %q", warned)
+	}
+
+	// Recovery: once drained, new records are written again.
+	w.Enqueue(21, line(21))
+	flush(t, w)
+	if st := w.Stats(); st.Written != 9 {
+		t.Fatalf("post-recovery stats = %+v", st)
+	}
+}
+
+func sinkHasOpenBlockedWrite(s *memSink) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gate != nil
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("condition not reached")
+}
+
+func TestWriteFailureCountsLossAndRecovers(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	var health bytes.Buffer
+	var healthMu sync.Mutex
+	healthWriter := writerFunc(func(p []byte) (int, error) {
+		healthMu.Lock()
+		defer healthMu.Unlock()
+		return health.Write(p)
+	})
+	w := newTestWriter(t, dir, clock, sink, healthWriter, func(c *Config) {
+		c.WarnInterval = time.Millisecond
+	})
+
+	sink.SetFailWrites(1)
+	w.Enqueue(1, line(1))
+	w.Enqueue(2, line(2))
+	flush(t, w)
+	st := w.Stats()
+	if st.WriteFail != 2 || st.WriteErrors != 1 || st.Written != 0 {
+		t.Fatalf("stats after failed write = %+v", st)
+	}
+	if st.LostSeqMin != 1 || st.LostSeqMax != 2 {
+		t.Fatalf("lost seq range = [%d,%d]", st.LostSeqMin, st.LostSeqMax)
+	}
+	healthMu.Lock()
+	warned := health.String()
+	healthMu.Unlock()
+	if !strings.Contains(warned, "write failed") || !strings.Contains(warned, "lost_on_write=2") {
+		t.Fatalf("warning = %q", warned)
+	}
+
+	w.Enqueue(3, line(3))
+	flush(t, w)
+	if st := w.Stats(); st.Written != 1 || st.WriteFail != 2 {
+		t.Fatalf("stats after recovery = %+v", st)
+	}
+	if got := sink.contents(t, "daemon-2026-12-08.log"); !strings.Contains(got, "event_seq=3") {
+		t.Fatalf("recovered write missing: %q", got)
+	}
+}
+
+func TestOpenFailureIsObservableAndRecovers(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	w := newTestWriter(t, dir, clock, sink, io.Discard, nil)
+
+	sink.SetOpenErr(errors.New("read-only filesystem"))
+	w.Enqueue(1, line(1))
+	flush(t, w)
+	if st := w.Stats(); st.WriteErrors != 1 || st.WriteFail != 1 {
+		t.Fatalf("stats = %+v", st)
+	}
+	sink.SetOpenErr(nil)
+	w.Enqueue(2, line(2))
+	flush(t, w)
+	if st := w.Stats(); st.Written != 1 {
+		t.Fatalf("stats = %+v", st)
+	}
+}
+
+func TestCloseDrainsEverything(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	cfg := Config{Dir: dir, Location: tz, Now: clock.Now, OpenFile: sink.OpenFile, Health: io.Discard}
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for seq := uint64(1); seq <= 500; seq++ {
+		if !w.Enqueue(seq, line(seq)) {
+			t.Fatalf("enqueue %d rejected", seq)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := sink.contents(t, "daemon-2026-12-08.log")
+	if n := strings.Count(got, "event_seq="); n != 500 {
+		t.Fatalf("drained %d records, want 500", n)
+	}
+	if st := w.Stats(); st.Written != 500 || st.Dropped != 0 || st.WriteFail != 0 {
+		t.Fatalf("stats = %+v", st)
+	}
+}
+
+func TestCloseIsBoundedWhenWriteStalls(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	cfg := Config{
+		Dir: dir, Location: tz, Now: clock.Now, OpenFile: sink.OpenFile,
+		Health: io.Discard, DrainTimeout: 50 * time.Millisecond,
+	}
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink.Block()
+	w.Enqueue(1, line(1))
+	waitFor(t, func() bool { return sinkHasOpenBlockedWrite(sink) })
+	start := time.Now()
+	_ = w.Close()
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("Close took %v with a stalled write", elapsed)
+	}
+	sink.Release()
+}
+
+func TestEnqueueAfterCloseIsCounted(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	cfg := Config{Dir: dir, Location: tz, Now: clock.Now, OpenFile: sink.OpenFile, Health: io.Discard}
+	w, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	if w.Enqueue(7, line(7)) {
+		t.Fatal("enqueue after close must be refused")
+	}
+	if st := w.Stats(); st.Dropped != 1 || st.DroppedSeqMax != 7 {
+		t.Fatalf("stats = %+v", st)
+	}
+}
+
+func TestHandlerStampsInstanceAndSequenceAcrossConcurrency(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	w := newTestWriter(t, dir, clock, sink, io.Discard, func(c *Config) {
+		c.MaxQueueEntries = 8192
+		c.BatchMaxEntries = 512
+	})
+	logger := slog.New(NewHandler(w, "11111111-2222-3333-4444-555555555555", slog.LevelDebug))
+
+	const goroutines = 8
+	const perG = 500
+	var wg sync.WaitGroup
+	for g := 0; g < goroutines; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < perG; i++ {
+				logger.Info("concurrent record", "g", g, "i", i)
+			}
+		}(g)
+	}
+	wg.Wait()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	content := sink.contents(t, "daemon-2026-12-08.log")
+	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+	if len(lines) != goroutines*perG {
+		t.Fatalf("got %d lines, want %d", len(lines), goroutines*perG)
+	}
+	seqRe := regexp.MustCompile(`event_seq=(\d+)`)
+	prev := uint64(0)
+	for i, l := range lines {
+		m := seqRe.FindStringSubmatch(l)
+		if m == nil {
+			t.Fatalf("line %d has no event_seq: %q", i, l)
+		}
+		seq, _ := strconv.ParseUint(m[1], 10, 64)
+		if seq != prev+1 {
+			t.Fatalf("line %d seq %d not contiguous after %d (corruption or reordering)", i, seq, prev)
+		}
+		prev = seq
+		if !strings.Contains(l, "instance_id=11111111-2222-3333-4444-555555555555") {
+			t.Fatalf("line %d missing instance_id: %q", i, l)
+		}
+		if !strings.HasPrefix(l, "2026-") && !regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}`).MatchString(l) {
+			t.Fatalf("line %d lacks full date+offset timestamp: %q", i, l)
+		}
+	}
+	if st := w.Stats(); st.Received != goroutines*perG || st.Written != goroutines*perG || st.Dropped != 0 {
+		t.Fatalf("stats = %+v", st)
+	}
+}
+
+func TestHandlerWithAttrsAndLevel(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	w := newTestWriter(t, dir, clock, sink, io.Discard, nil)
+	logger := slog.New(NewHandler(w, "iid", slog.LevelInfo)).With("component", "daemon").WithGroup("grp")
+
+	logger.Debug("dropped by level")
+	logger.Info("kept", "claim_seq", 3)
+	flush(t, w)
+	content := sink.contents(t, "daemon-2026-12-08.log")
+	if strings.Contains(content, "dropped by level") {
+		t.Fatalf("debug line leaked: %q", content)
+	}
+	if !strings.Contains(content, "kept") || !strings.Contains(content, "component=daemon") ||
+		!strings.Contains(content, "claim_seq=3") || !strings.Contains(content, "event_seq=1") {
+		t.Fatalf("content = %q", content)
+	}
+}
+
+// TestTimelineReconstructionFromLogsAlone replays the stall-diagnosis chain as
+// logging calls with the field names the instrumented daemon emits, and checks
+// that a reader with only the file can order the chain and tell local evidence
+// from server-acknowledged evidence.
+func TestTimelineReconstructionFromLogsAlone(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	w := newTestWriter(t, dir, clock, sink, io.Discard, nil)
+	logger := slog.New(NewHandler(w, "iid-1", slog.LevelDebug)).With("component", "daemon")
+
+	logger.Info("task wakeup received", "wakeup_seq", 1, "runtime_id", "rt-1", "task_id", "task-1", "delivered", true, "coalesced", false)
+	logger.Info("claim cycle start", "claim_seq", 1, "runtime_count", 1, "slots", 2, "force_recheck_runtimes", []string{"rt-1"})
+	logger.Info("claim cycle result", "claim_seq", 1, "task_count", 0, "empty_claim", true, "transport", "ws", "claim_poll_hint_supported", true, "duration_ms", 41)
+	logger.Warn("claim cycle failed", "claim_seq", 2, "error_class", "server_error", "http_status", 503, "duration_ms", 17, "retry_in_ms", 10000)
+	logger.Info("claim cycle start", "claim_seq", 3, "runtime_count", 1, "slots", 2, "force_recheck_runtimes", []string{"rt-1"})
+	logger.Info("claim cycle result", "claim_seq", 3, "task_count", 1, "empty_claim", false, "transport", "http", "duration_ms", 55)
+	logger.Info("task dispatched", "task", "task-1", "target", "issue-1", "claim_seq", 3, "task_seq", 1, "slot", 0)
+	logger.Info("task disposition", "execution_status", "cleanup_unconfirmed", "process_disposition", "reclamation_unconfirmed", "cleanup_unconfirmed_sticky", true)
+	logger.Info("terminal report attempt", "task", "task-1", "kind", "fail", "attempt_seq", 1, "source", "primary", "persisted", true)
+	logger.Warn("terminal report result", "task", "task-1", "kind", "fail", "attempt_seq", 1, "source", "primary", "result", "failed", "error_class", "server_error", "http_status", 503, "outbox", "pending_replay")
+	logger.Info("terminal report attempt", "task", "task-1", "kind", "fail", "attempt_seq", 2, "source", "replay", "persisted", true)
+	logger.Info("terminal report result", "task", "task-1", "kind", "fail", "attempt_seq", 2, "source", "replay", "result", "acknowledged", "outbox", "removed")
+	flush(t, w)
+
+	content := sink.contents(t, "daemon-2026-12-08.log")
+	order := []string{
+		"task wakeup received", "claim cycle failed", "task dispatched",
+		"task disposition", "terminal report attempt", "source=replay",
+		"outbox=removed",
+	}
+	last := -1
+	for _, marker := range order {
+		idx := strings.Index(content, marker)
+		if idx < 0 {
+			t.Fatalf("missing %q in log", marker)
+		}
+		if idx <= last {
+			t.Fatalf("%q out of order", marker)
+		}
+		last = idx
+	}
+	for _, field := range []string{
+		"event_seq=1", "instance_id=iid-1",
+		"wakeup_seq=1", "claim_seq=1", "claim_seq=2", "claim_seq=3", "task_seq=1",
+		"empty_claim=true", "error_class=server_error", "http_status=503",
+		"process_disposition=reclamation_unconfirmed",
+		"source=replay", "result=acknowledged", "outbox=removed",
+	} {
+		if !strings.Contains(content, field) {
+			t.Fatalf("missing field %q", field)
+		}
+	}
+}
+
+func BenchmarkHandlerHandle(b *testing.B) {
+	dir := b.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	cfg := Config{Dir: dir, Location: tz, Now: clock.Now, OpenFile: sink.OpenFile, Health: io.Discard}
+	w, err := New(cfg)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer w.Close()
+	logger := slog.New(NewHandler(w, "bench", slog.LevelDebug))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		logger.Info("bench record", "task_id", "t", "claim_seq", i)
+	}
+	b.StopTimer()
+	flushBench(b, w)
+}
+
+func flushBench(b *testing.B, w *Writer) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := w.Flush(ctx); err != nil {
+		b.Fatal(err)
+	}
+}
+
+// TestLoggingLatencyPercentiles is a measurement harness, not a pass/fail
+// threshold: it reports the per-call enqueue and encode+enqueue distributions
+// used to bound how much latency the instrumented claim/task paths can add.
+// The only assertion is that every call was accepted without a drop.
+func TestLoggingLatencyPercentiles(t *testing.T) {
+	dir := t.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	sink.Discard()
+	w := newTestWriter(t, dir, clock, sink, io.Discard, func(c *Config) {
+		c.MaxQueueEntries = 1 << 24
+		c.MaxQueueBytes = 1 << 31
+		c.BatchMaxEntries = 4096
+		c.BatchMaxBytes = 1 << 20
+	})
+	measure := func(perBatch, batches int, call func(i int)) ([]float64, int) {
+		samples := make([]float64, batches)
+		total := 0
+		for b := range samples {
+			start := time.Now()
+			for j := 0; j < perBatch; j++ {
+				call(total)
+				total++
+			}
+			samples[b] = float64(time.Since(start).Nanoseconds()) / float64(perBatch)
+		}
+		return samples, total
+	}
+	payload := line(1)
+	enqueue, enqueueCalls := measure(100000, 40, func(i int) {
+		w.Enqueue(uint64(i+1), payload)
+	})
+	logger := slog.New(NewHandler(w, "bench", slog.LevelInfo))
+	handle, handleCalls := measure(5000, 200, func(i int) {
+		logger.Info("claim cycle result", "claim_seq", i, "task_count", 1, "empty_claim", false,
+			"transport", "ws", "duration_ms", 3, "claim_poll_hint_supported", true)
+	})
+	if st := w.Stats(); st.Received != uint64(enqueueCalls+handleCalls) || st.Dropped != 0 {
+		t.Fatalf("stats = %+v, want %d received and 0 dropped", st, enqueueCalls+handleCalls)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	sort.Float64s(enqueue)
+	sort.Float64s(handle)
+	at := func(d []float64, pct int) float64 {
+		idx := len(d) * pct / 100
+		if idx >= len(d) {
+			idx = len(d) - 1
+		}
+		return d[idx]
+	}
+	t.Logf("enqueue per-call latency, %d calls in %d batches of 100000: p50=%.1fns p95=%.1fns p99=%.1fns max=%.1fns",
+		enqueueCalls, len(enqueue), at(enqueue, 50), at(enqueue, 95), at(enqueue, 99), enqueue[len(enqueue)-1])
+	t.Logf("handler encode+enqueue per-call latency, %d calls in %d batches of 5000: p50=%.1fns p95=%.1fns p99=%.1fns max=%.1fns",
+		handleCalls, len(handle), at(handle, 50), at(handle, 95), at(handle, 99), handle[len(handle)-1])
+}
+
+func BenchmarkEnqueue(b *testing.B) {
+	dir := b.TempDir()
+	clock := newFakeClock(localDate(2026, 12, 8).Add(10 * time.Hour))
+	sink := newMemSink()
+	cfg := Config{Dir: dir, Location: tz, Now: clock.Now, OpenFile: sink.OpenFile, Health: io.Discard}
+	w, err := New(cfg)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer w.Close()
+	p := line(1)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		w.Enqueue(uint64(i+1), p)
+	}
+	b.StopTimer()
+	flushBench(b, w)
+}

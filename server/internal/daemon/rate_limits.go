@@ -65,11 +65,11 @@ func (r *rateLimitReporter) flush(ctx context.Context) {
 	var reqErr *requestError
 	if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
 		r.disabled = true
-		r.log.Debug("server does not accept rate limits; skipping", "error", err)
+		r.log.Debug("server does not accept rate limits; skipping", errorAttrs(err)...)
 		return
 	}
 	// Not fatal: the next change, or the final flush, posts again.
-	r.log.Warn("report rate limits failed", "error", err)
+	r.log.Warn("report rate limits failed", errorAttrs(err)...)
 }
 
 // rateLimitSnapshotsEqual ignores ObservedAt, which moves on every event even

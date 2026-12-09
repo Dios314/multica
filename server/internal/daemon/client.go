@@ -309,6 +309,9 @@ type claimTasksResult struct {
 	NextDeferredTaskAfterMillis int64     `json:"next_deferred_task_after_ms,omitempty"`
 	ForceRecheckedRuntimeIDs    *[]string `json:"force_rechecked_runtime_ids,omitempty"`
 	ClaimedOverWS               bool      `json:"-"`
+	// transport names which claim path produced this result ("ws", "http",
+	// "legacy", "ws_uncertain", "cooldown") for evidence logs. Never on the wire.
+	transport string
 }
 
 // ClaimTasks is the machine-level (MUL-4257) batch counterpart of ClaimTask:

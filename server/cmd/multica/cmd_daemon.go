@@ -24,6 +24,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/daemonlog"
 	logger_pkg "github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -209,6 +210,47 @@ func daemonPIDPathForProfile(profile string) string {
 
 func daemonLogPathForProfile(profile string) string {
 	return filepath.Join(daemonDirForProfile(profile), "daemon.log")
+}
+
+// daemonActiveLogPathForProfile is the date-named structured log file the
+// daemon writes for the given local day. The file is the active sink while
+// its date is today and stays as that day's archive afterwards; nothing is
+// renamed at midnight.
+func daemonActiveLogPathForProfile(profile string, now time.Time) string {
+	return filepath.Join(daemonDirForProfile(profile), daemonlog.FileNameForDate(now.In(time.Local)))
+}
+
+// daemonNewestLogPathForProfile resolves the file `daemon logs` should read:
+// today's active file when it exists, otherwise the newest dated archive,
+// otherwise the legacy pre-upgrade daemon.log. When none exists it returns
+// today's path so the caller's error names the file the daemon will create.
+func daemonNewestLogPathForProfile(profile string, now time.Time) string {
+	dir := daemonDirForProfile(profile)
+	if dir == "" || !filepath.IsAbs(dir) {
+		return dir
+	}
+	today := filepath.Join(dir, daemonlog.FileNameForDate(now.In(time.Local)))
+	if _, err := os.Stat(today); err == nil {
+		return today
+	}
+	if matches, err := filepath.Glob(filepath.Join(dir, "daemon-????-??-??.log")); err == nil && len(matches) > 0 {
+		sort.Strings(matches)
+		return matches[len(matches)-1]
+	}
+	legacy := daemonLogPathForProfile(profile)
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return today
+}
+
+func formatUTCOffset(seconds int) string {
+	sign := "+"
+	if seconds < 0 {
+		sign = "-"
+		seconds = -seconds
+	}
+	return fmt.Sprintf("%s%02d:%02d", sign, seconds/3600, (seconds%3600)/60)
 }
 
 // daemonStderrLogPathForProfile is the sink for the foreground daemon's raw
@@ -638,9 +680,9 @@ func runDaemonBackground(cmd *cobra.Command) error {
 	if err != nil {
 		return fmt.Errorf("open log file %s: %w", errLogPath, err)
 	}
-	// Where the daemon's structured logs actually land (rotated), for the
-	// user-facing hints below.
-	logPath := daemonLogPathForProfile(profile)
+	// Where the daemon's structured logs for today actually land, for the
+	// user-facing hints and the early-death excerpt below.
+	logPath := daemonActiveLogPathForProfile(profile, time.Now())
 
 	// Remember where both logs end now so an early-death report below can show
 	// only what THIS startup attempt wrote, not stale history. The err-log
@@ -996,25 +1038,62 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	// into the size-bounded, rotating daemon.log so the file can't grow without
 	// limit. We distinguish the two by whether stderr is a terminal.
 	var (
-		logger     *slog.Logger
-		logRotator *lumberjack.Logger
+		logger          *slog.Logger
+		daemonLogWriter *daemonlog.Writer
 	)
 	if logger_pkg.StderrIsTerminal() {
-		logger = logger_pkg.NewWriterLoggerDefault("daemon", os.Stderr, logLevel, false)
+		logger = logger_pkg.NewWriterLoggerWithTimeFormat("daemon", os.Stderr, logLevel, false, daemonlog.LogTimeFormat)
 	} else {
 		// An older self-update launcher may have handed this process daemon.log
 		// itself as stdout/stderr. On Windows that inherited handle lacks
-		// FILE_SHARE_DELETE and would block the rotator's rename, so re-point
-		// our standard handles at the bounded crash sink first, leaving
-		// daemon.log solely owned by the rotator. No-op on Unix, where an open
-		// fd never blocks rename.
+		// FILE_SHARE_DELETE and would block a later rename, so re-point our
+		// standard handles at the bounded crash sink first. On Unix this is a
+		// no-op and os.Stderr keeps pointing at the journald socket, which is
+		// where the writer sends its independent fault warnings.
 		repointStdioToErrLog(daemonStderrLogPathForProfile(profile))
-		logRotator = newDaemonLogRotator(daemonLogPathForProfile(profile), fileCfg)
-		defer logRotator.Close()
-		// Route both this process's structured logger and the package-global
-		// slog default through the rotator, so every log line — including
-		// LoadConfig's slog.Warn below — is captured and rotated.
-		logger = logger_pkg.NewWriterLoggerDefault("daemon", logRotator, logLevel, true)
+		logDir := daemonDirForProfile(profile)
+		logWriter, err := daemonlog.New(daemonlog.Config{
+			Dir:             logDir,
+			Location:        time.Local,
+			RetentionDays:   daemonlog.DefaultRetentionDays,
+			MaxQueueEntries: daemonlog.DefaultMaxQueueEntries,
+			MaxQueueBytes:   daemonlog.DefaultMaxQueueBytes,
+			BatchMaxEntries: daemonlog.DefaultBatchMaxEntries,
+			BatchMaxBytes:   daemonlog.DefaultBatchMaxBytes,
+			FlushInterval:   daemonlog.DefaultFlushInterval,
+			DrainTimeout:    daemonlog.DefaultDrainTimeout,
+			WarnInterval:    daemonlog.DefaultWarnInterval,
+			Health:          os.Stderr,
+		})
+		if err != nil {
+			// The daemon must still start without its structured sink. This
+			// error and all subsequent logs go to the bounded crash sink
+			// instead; the loss of the structured path is explicit.
+			logger = logger_pkg.NewWriterLoggerWithTimeFormat("daemon", os.Stderr, logLevel, true, daemonlog.LogTimeFormat)
+			logger.Error("daemon log writer init failed; falling back to stderr sink",
+				"error", err, "log_dir", logDir)
+		} else {
+			daemonLogWriter = logWriter
+			defer logWriter.Close()
+			handler := daemonlog.NewHandler(logWriter, daemonlog.NewInstanceID(), logger_pkg.ParseLevel(logLevel))
+			base := slog.New(handler)
+			slog.SetDefault(base)
+			logger = base.With("component", "daemon")
+			zone, offsetSecs := time.Now().In(time.Local).Zone()
+			logger.Info("daemon log writer ready",
+				"log_dir", logDir,
+				"file_pattern", "daemon-YYYY-MM-DD.log",
+				"active_date", time.Now().In(time.Local).Format(daemonlog.FileDateLayout),
+				"timezone", zone,
+				"utc_offset", formatUTCOffset(offsetSecs),
+				"retention_days", daemonlog.DefaultRetentionDays,
+				"queue_entries", daemonlog.DefaultMaxQueueEntries,
+				"queue_bytes", daemonlog.DefaultMaxQueueBytes,
+				"batch_entries", daemonlog.DefaultBatchMaxEntries,
+				"batch_bytes", daemonlog.DefaultBatchMaxBytes,
+				"flush_interval", daemonlog.DefaultFlushInterval.String(),
+				"drain_timeout", daemonlog.DefaultDrainTimeout.String())
+		}
 	}
 
 	serverURL := resolveDaemonServerURL(cmd, profile)
@@ -1208,15 +1287,14 @@ func runDaemonForeground(cmd *cobra.Command) error {
 	if restartBin := d.RestartBinary(); restartBin != "" {
 		logger.Info("restarting daemon with updated binary", "path", restartBin)
 
-		// The successor will open daemon.log through its own rotating writer,
-		// and lumberjack does not support two writers managing one file. Stop
-		// writing to our rotator before the successor starts: close it and move
+		// The successor opens today's date-named file through its own writer.
+		// APPEND makes two writers safe, but stop ours anyway before the
+		// successor starts: close the async writer (bounded drain) and move
 		// this process's remaining handoff logs to the crash sink (stderr),
-		// including the package-global slog default (which would otherwise
-		// reopen daemon.log on its next write).
-		if logRotator != nil {
-			logger = logger_pkg.NewWriterLoggerDefault("daemon", os.Stderr, logLevel, true)
-			_ = logRotator.Close()
+		// including the package-global slog default.
+		if daemonLogWriter != nil {
+			logger = logger_pkg.NewWriterLoggerWithTimeFormat("daemon", os.Stderr, logLevel, true, daemonlog.LogTimeFormat)
+			_ = daemonLogWriter.Close()
 		}
 
 		// Under OUR OWN systemd unit, spawning a successor and exiting 0
@@ -1727,7 +1805,7 @@ func profileLabel(profile string) string {
 // reported instead of returned: it would resolve against the caller's cwd and
 // name a file with nothing to do with the daemon.
 func daemonLogSourcePath(profile string) (string, error) {
-	logPath := daemonLogPathForProfile(profile)
+	logPath := daemonNewestLogPathForProfile(profile, time.Now())
 	if !filepath.IsAbs(logPath) {
 		return "", fmt.Errorf("cannot resolve the state directory for profile %q", profileLabel(profile))
 	}

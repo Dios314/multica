@@ -659,7 +659,7 @@ func (d *Daemon) withdrawDshInstallWait(ctx context.Context) {
 				"workspace_id", workspaceID, "runtime_ids", runtimeIDs)
 			if err := d.client.Deregister(ctx, runtimeIDs, reasons); err != nil {
 				d.logger.Warn("withdrawing the DSH install wait failed",
-					"workspace_id", workspaceID, "runtime_ids", runtimeIDs, "error", err)
+					withError(err, "workspace_id", workspaceID, "runtime_ids", runtimeIDs)...)
 			}
 			return nil
 		})
@@ -697,7 +697,7 @@ func (d *Daemon) deregisterRevivedRuntimes(ctx context.Context, workspaceID stri
 	// machine" on every admission path (MUL-6164).
 	if err := d.client.Deregister(ctx, runtimeIDs, revived.reasonsFor(runtimeIDs)); err != nil {
 		d.logger.Warn("deregister of revived demoted runtimes failed",
-			"workspace_id", workspaceID, "runtime_ids", runtimeIDs, "error", err)
+			withError(err, "workspace_id", workspaceID, "runtime_ids", runtimeIDs)...)
 	}
 }
 
@@ -721,7 +721,7 @@ func (d *Daemon) deregisterDroppedRuntimes(ctx context.Context, workspaceID stri
 	}
 	if err := d.client.Deregister(ctx, runtimeIDs, offlineReasons); err != nil {
 		d.logger.Warn("deregister of dropped runtimes failed",
-			"workspace_id", workspaceID, "runtime_ids", runtimeIDs, "reason", reason, "error", err)
+			withError(err, "workspace_id", workspaceID, "runtime_ids", runtimeIDs, "reason", reason)...)
 	}
 }
 

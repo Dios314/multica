@@ -696,14 +696,31 @@ func (d *Daemon) handleTerminalReportDeliveryError(ctx context.Context, item pen
 			sessionRolloutMissing: item.report.sessionRolloutMissing,
 			retiredSessionID:      item.report.retiredSessionID,
 		}
+		attemptSeq := d.terminalReportSeq.Add(1)
+		attemptStart := time.Now()
+		d.logger.Info("terminal report attempt",
+			"task", item.report.taskID,
+			"kind", "fail",
+			"attempt_seq", attemptSeq,
+			"source", "quarantine_compensation",
+			"persisted", false,
+			"retry_schedule_len", len(defaultTerminalRetrySchedule),
+		)
 		if err := d.sendTerminalTaskReport(ctx, fallback, defaultTerminalRetrySchedule); err != nil {
+			class, status := classifyDaemonError(err)
 			d.logger.Error("terminal report quarantine failure compensation was not accepted",
 				"task", item.report.taskID,
-				"error", err,
+				"attempt_seq", attemptSeq,
+				"error_class", class,
+				"http_status", status,
+				"duration_ms", time.Since(attemptStart).Milliseconds(),
 			)
 		} else {
 			d.logger.Warn("terminal report quarantine settled server task as failed; original completion retained",
 				"task", item.report.taskID,
+				"attempt_seq", attemptSeq,
+				"result", "acknowledged",
+				"duration_ms", time.Since(attemptStart).Milliseconds(),
 			)
 		}
 	}
@@ -751,29 +768,92 @@ func (d *Daemon) replayPendingTerminalReports(ctx context.Context) (pending, del
 				if ctx.Err() != nil {
 					continue
 				}
+				kind, _ := terminalReportKindName(item.report.kind)
 				release, ok := d.beginTerminalReportDelivery(item.report.taskID)
 				if !ok {
+					d.logger.Info("terminal report attempt skipped",
+						"task", item.report.taskID,
+						"kind", kind,
+						"source", "replay",
+						"reason", "delivery_already_in_flight",
+					)
 					continue
 				}
+				attemptSeq := d.terminalReportSeq.Add(1)
+				attemptStart := time.Now()
+				d.logger.Info("terminal report attempt",
+					"task", item.report.taskID,
+					"kind", kind,
+					"attempt_seq", attemptSeq,
+					"source", "replay",
+					"persisted", true,
+					"retry_schedule_len", 0,
+				)
 				err := d.sendTerminalTaskReport(ctx, item.report, nil)
 				quarantined := false
+				ackDeleteFailed := false
 				if err == nil {
-					err = d.terminalReports.acknowledge(item)
+					if ackErr := d.terminalReports.acknowledge(item); ackErr != nil {
+						ackDeleteFailed = true
+						err = ackErr
+					}
 				} else {
 					quarantined = d.handleTerminalReportDeliveryError(ctx, item, err)
 				}
 				release()
 				resultMu.Lock()
-				if err == nil {
+				switch {
+				case ackDeleteFailed:
+					// The server accepted this terminal report; only the local
+					// outbox copy could not be deleted. Keep it for an idempotent
+					// replay, but never report the delivery itself as failed.
+					d.logger.Error("terminal outbox delete failed after server acknowledgement",
+						"task", item.report.taskID,
+						"kind", kind,
+						"attempt_seq", attemptSeq,
+						"source", "replay",
+						"result", "acknowledged",
+						"outbox", "retained_for_replay",
+						"error", err,
+					)
+				case err == nil:
 					remaining--
 					delivered++
-				} else if quarantined {
-					remaining--
-				} else {
-					d.logger.Warn("pending terminal report remains queued",
+					d.logger.Info("terminal report result",
 						"task", item.report.taskID,
-						"kind", item.report.kind,
-						"error", err,
+						"kind", kind,
+						"attempt_seq", attemptSeq,
+						"source", "replay",
+						"result", "acknowledged",
+						"outbox", "removed",
+						"duration_ms", time.Since(attemptStart).Milliseconds(),
+					)
+				case quarantined:
+					remaining--
+					class, status := classifyDaemonError(err)
+					d.logger.Warn("terminal report result",
+						"task", item.report.taskID,
+						"kind", kind,
+						"attempt_seq", attemptSeq,
+						"source", "replay",
+						"result", "failed",
+						"error_class", class,
+						"http_status", status,
+						"outbox", "failed_queue",
+						"duration_ms", time.Since(attemptStart).Milliseconds(),
+					)
+				default:
+					class, status := classifyDaemonError(err)
+					d.logger.Warn("terminal report delivery failed; remains queued",
+						"task", item.report.taskID,
+						"kind", kind,
+						"attempt_seq", attemptSeq,
+						"source", "replay",
+						"result", "failed",
+						"error_class", class,
+						"http_status", status,
+						"outbox", "pending_replay",
+						"duration_ms", time.Since(attemptStart).Milliseconds(),
 					)
 				}
 				resultMu.Unlock()

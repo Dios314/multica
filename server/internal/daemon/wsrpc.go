@@ -161,7 +161,8 @@ func (c *wsRPCClient) supportsRPCV1() bool {
 // Call issues an RPC on any attached connection. Transport-level tests and
 // callers that have their own negotiation contract use this directly.
 func (c *wsRPCClient) Call(ctx context.Context, method string, serverTimeout time.Duration, reqBody, respBody any) (int, error) {
-	return c.call(ctx, method, serverTimeout, reqBody, respBody, false)
+	status, _, err := c.call(ctx, method, serverTimeout, reqBody, respBody, false)
+	return status, err
 }
 
 // CallIfRPCV1Supported issues an RPC only when the currently attached
@@ -169,6 +170,14 @@ func (c *wsRPCClient) Call(ctx context.Context, method string, serverTimeout tim
 // capture happen under the same mutex, so a reconnect cannot redirect a call
 // authorized by the previous connection onto its replacement.
 func (c *wsRPCClient) CallIfRPCV1Supported(ctx context.Context, method string, serverTimeout time.Duration, reqBody, respBody any) (int, error) {
+	status, _, err := c.call(ctx, method, serverTimeout, reqBody, respBody, true)
+	return status, err
+}
+
+// CallIfRPCV1SupportedObserved is CallIfRPCV1Supported that also returns the
+// RPC request id carried on the wire, so claim evidence logs can be correlated
+// with the server's logs for the same request even when the call fails.
+func (c *wsRPCClient) CallIfRPCV1SupportedObserved(ctx context.Context, method string, serverTimeout time.Duration, reqBody, respBody any) (int, string, error) {
 	return c.call(ctx, method, serverTimeout, reqBody, respBody, true)
 }
 
@@ -178,19 +187,19 @@ func (c *wsRPCClient) CallIfRPCV1Supported(ctx context.Context, method string, s
 // returns the response status (0 when the call never reached the server) so the
 // caller can distinguish transport failure (→ HTTP fallback) from a
 // server-side error.
-func (c *wsRPCClient) call(ctx context.Context, method string, serverTimeout time.Duration, reqBody, respBody any, requireRPCV1 bool) (int, error) {
+func (c *wsRPCClient) call(ctx context.Context, method string, serverTimeout time.Duration, reqBody, respBody any, requireRPCV1 bool) (int, string, error) {
 	if c == nil {
-		return 0, errWSRPCUnavailable
+		return 0, "", errWSRPCUnavailable
 	}
+	id := uuid.NewString()
 	var rawReq json.RawMessage
 	if reqBody != nil {
 		b, err := json.Marshal(reqBody)
 		if err != nil {
-			return 0, fmt.Errorf("ws rpc: marshal request: %w", err)
+			return 0, id, fmt.Errorf("ws rpc: marshal request: %w", err)
 		}
 		rawReq = b
 	}
-	id := uuid.NewString()
 	frame, err := json.Marshal(protocol.Message{
 		Type: protocol.EventDaemonRPCRequest,
 		Payload: marshalRaw(protocol.RPCRequestPayload{
@@ -201,14 +210,14 @@ func (c *wsRPCClient) call(ctx context.Context, method string, serverTimeout tim
 		}),
 	})
 	if err != nil {
-		return 0, fmt.Errorf("ws rpc: marshal frame: %w", err)
+		return 0, id, fmt.Errorf("ws rpc: marshal frame: %w", err)
 	}
 
 	ch := make(chan protocol.RPCResponsePayload, 1)
 	c.mu.Lock()
 	if c.sendFrame == nil || (requireRPCV1 && !c.rpcV1Supported) {
 		c.mu.Unlock()
-		return 0, errWSRPCUnavailable
+		return 0, id, errWSRPCUnavailable
 	}
 	send := c.sendFrame
 	c.pending[id] = ch
@@ -222,7 +231,7 @@ func (c *wsRPCClient) call(ctx context.Context, method string, serverTimeout tim
 
 	item, err := send(frame)
 	if err != nil {
-		return 0, fmt.Errorf("ws rpc: send: %w", err)
+		return 0, id, fmt.Errorf("ws rpc: send: %w", err)
 	}
 
 	// giveUp resolves an abandoned request. If the frame is still queued we
@@ -253,33 +262,33 @@ func (c *wsRPCClient) call(ctx context.Context, method string, serverTimeout tim
 			// The connection detached. Whether the server saw this request
 			// depends on whether the frame had already left the writer, so let
 			// giveUp() decide (not-sent → safe fallback; sent → uncertain).
-			return 0, giveUp()
+			return 0, id, giveUp()
 		}
 		if resp.Status >= 200 && resp.Status < 300 {
 			if respBody != nil && len(resp.Body) > 0 {
 				if err := json.Unmarshal(resp.Body, respBody); err != nil {
-					return resp.Status, fmt.Errorf("ws rpc: decode response: %w", err)
+					return resp.Status, id, fmt.Errorf("ws rpc: decode response: %w", err)
 				}
 			}
-			return resp.Status, nil
+			return resp.Status, id, nil
 		}
 		msg := resp.Error
 		if msg == "" {
 			msg = fmt.Sprintf("ws rpc status %d", resp.Status)
 		}
-		return resp.Status, errors.New(msg)
+		return resp.Status, id, errors.New(msg)
 	case <-timer.C:
 		// The budget elapsed. If the frame is still queued behind a
 		// backpressured writer, cancel it so it is never delivered after we
 		// fall back (giveUp → not-sent). If it already left the writer, the
 		// outcome is uncertain and we must not fall back.
 		if err := giveUp(); errors.Is(err, errWSRPCUncertain) {
-			return 0, err
+			return 0, id, err
 		}
-		return 0, fmt.Errorf("ws rpc: timeout after %s: %w", timeout, errWSRPCUnavailable)
+		return 0, id, fmt.Errorf("ws rpc: timeout after %s: %w", timeout, errWSRPCUnavailable)
 	case <-ctx.Done():
 		item.cancel()
-		return 0, ctx.Err()
+		return 0, id, ctx.Err()
 	}
 }
 
@@ -344,24 +353,24 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 		tasks, err := d.client.claimTasksLegacy(ctx, runtimeIDs, maxTasks)
 		// The legacy route cannot honour the hint, so report ABSENT (nil): the
 		// caller drops it instead of re-forcing a server that will never ack.
-		return claimTasksResult{Tasks: tasks}, err
+		return claimTasksResult{Tasks: tasks, transport: "legacy"}, err
 	}
 	bypassWSOnce := false
 	if retryAfterNanos := d.wsClaimHTTPFallbackAfter.Load(); retryAfterNanos > 0 {
 		retryAfter := time.Unix(0, retryAfterNanos)
 		now := time.Now()
 		if now.Before(retryAfter) {
-			d.logger.Debug("ws claim outcome uncertain; delaying http fallback until safety window elapses",
-				"retry_after", retryAfter.Sub(now).Round(time.Millisecond))
+			d.logger.Info("ws claim cooldown active; skipping claim until safety window elapses",
+				"retry_after_ms", retryAfter.Sub(now).Milliseconds())
 			// Nothing was sent and nothing scanned this cycle: acknowledge nothing
 			// (present but empty) so the caller keeps the whole drained force set and
 			// re-forces next cycle. Unlike the uncertain-after-send branch below, no
 			// frame went out, so replaying the hint cannot double-claim.
-			return claimTasksResult{ForceRecheckedRuntimeIDs: ackNone()}, nil
+			return claimTasksResult{ForceRecheckedRuntimeIDs: ackNone(), transport: "cooldown"}, nil
 		}
 		if d.wsClaimHTTPFallbackAfter.CompareAndSwap(retryAfterNanos, 0) {
 			bypassWSOnce = true
-			d.logger.Debug("previous ws claim outcome uncertain; using http fallback for this claim cycle")
+			d.logger.Info("ws claim forced to http for this cycle after prior uncertain outcome")
 		}
 	}
 	// buildBody attaches held_task_ids while undelivered-claim recovery is
@@ -377,18 +386,29 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 		}
 		return body
 	}
+	wsAttempted := false
 	if !bypassWSOnce && d.wsRPC.supportsRPCV1() {
+		wsAttempted = true
 		var resp claimTasksResult
 		// batchClaimRequestTimeout is the server-side execution budget; the
 		// daemon waits that plus the client's grace margin for the response.
-		_, err := d.wsRPC.CallIfRPCV1Supported(ctx, "tasks.claim", batchClaimRequestTimeout, buildBody(), &resp)
+		wsStarted := time.Now()
+		_, wsRequestID, err := d.wsRPC.CallIfRPCV1SupportedObserved(ctx, "tasks.claim", batchClaimRequestTimeout, buildBody(), &resp)
+		wsDuration := time.Since(wsStarted)
 		if err == nil {
 			if sentRecovery {
 				d.finishClaimRecovery()
 			}
 			resp.ClaimedOverWS = true
+			resp.transport = "ws"
+			d.logger.Info("ws claim result",
+				"ws_request_id", wsRequestID,
+				"state", "ok",
+				"task_count", len(resp.Tasks),
+				"duration_ms", wsDuration.Milliseconds())
 			return resp, nil
 		}
+		wsClass, wsHTTPStatus := classifyDaemonError(err)
 		if !errors.Is(err, errWSRPCUnavailable) && ctx.Err() == nil {
 			// The frame left the writer, so the claim may have committed tasks
 			// this process will never see: a lost or late response, or one it
@@ -412,19 +432,32 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 				delay = 0
 			}
 			d.wsClaimHTTPFallbackAfter.Store(time.Now().Add(delay).UnixNano())
-			d.logger.Debug("ws claim outcome uncertain after timeout or disconnect; delaying http fallback", "retry_after", delay)
-			return claimTasksResult{ForceRecheckedRuntimeIDs: ackAll(forceRecheckIDs)}, nil
+			d.logger.Warn("ws claim outcome uncertain; delaying http fallback",
+				"ws_request_id", wsRequestID,
+				"error_class", wsClass,
+				"retry_after_ms", delay.Milliseconds(),
+				"duration_ms", wsDuration.Milliseconds())
+			return claimTasksResult{ForceRecheckedRuntimeIDs: ackAll(forceRecheckIDs), transport: "ws_uncertain"}, nil
 		}
-		d.logger.Debug("ws claim failed; falling back to http", "error", err)
+		d.logger.Info("ws claim failed; falling back to http",
+			"ws_request_id", wsRequestID,
+			"error_class", wsClass,
+			"http_status", wsHTTPStatus,
+			"duration_ms", wsDuration.Milliseconds())
 	}
+	httpStarted := time.Now()
 	result, err := d.client.claimTasksWithBody(ctx, buildBody())
 	if err == nil {
 		if sentRecovery {
 			d.finishClaimRecovery()
 		}
-		if bypassWSOnce {
-			d.logger.Debug("http claim after uncertain ws outcome completed", "runtime_count", len(runtimeIDs), "task_count", len(result.Tasks))
-		}
+		result.transport = "http"
+		d.logger.Info("http claim result",
+			"state", "ok",
+			"task_count", len(result.Tasks),
+			"after_ws_attempt", wsAttempted,
+			"bypass_ws_once", bypassWSOnce,
+			"duration_ms", time.Since(httpStarted).Milliseconds())
 		return result, nil
 	}
 	// Server has no batch route (404): freeze the old API contract by falling
@@ -437,7 +470,7 @@ func (d *Daemon) claimTasksWSFirst(ctx context.Context, daemonID string, runtime
 		// An old server without the batch route can never acknowledge the hint,
 		// so report ABSENT (nil) and let the caller drop it (pre-#7452 behaviour)
 		// rather than re-force it forever.
-		return claimTasksResult{Tasks: tasks}, legacyErr
+		return claimTasksResult{Tasks: tasks, transport: "legacy"}, legacyErr
 	}
 	if ctx.Err() == nil {
 		// A timeout or dropped connection can follow the server's commit.

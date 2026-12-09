@@ -276,8 +276,8 @@ func (d *Daemon) reportContextReceipt(ctx context.Context, taskID string, receip
 	}
 	var reqErr *requestError
 	if errors.As(err, &reqErr) && (reqErr.StatusCode == http.StatusNotFound || reqErr.StatusCode == http.StatusMethodNotAllowed) {
-		taskLog.Debug("server does not accept context receipts; skipping", "error", err)
+		taskLog.Debug("server does not accept context receipts; skipping", errorAttrs(err)...)
 		return
 	}
-	taskLog.Warn("failed to report context receipt", "error", err)
+	taskLog.Warn("failed to report context receipt", errorAttrs(err)...)
 }

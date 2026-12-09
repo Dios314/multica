@@ -167,7 +167,7 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 				return
 			}
 			if claimErr != nil {
-				taskLog.Debug("additional message claim failed", "error", claimErr)
+				taskLog.Debug("additional message claim failed", errorAttrs(claimErr)...)
 			}
 			if !waitTaskSupplement(ctx, wakeup, d.effectiveTaskSupplementPollInterval()) {
 				return
@@ -190,7 +190,7 @@ func (d *Daemon) runTaskSupplementLoop(ctx context.Context, session *agent.Sessi
 		ackErr := d.client.AckTaskSupplement(ackCtx, taskID, supplement.CommentID, injectErr == nil, reason)
 		cancelAck()
 		if ackErr != nil {
-			taskLog.Warn("additional message acknowledgement failed", "comment_id", supplement.CommentID, "error", ackErr)
+			taskLog.Warn("additional message acknowledgement failed", withError(ackErr, "comment_id", supplement.CommentID)...)
 		}
 		// Do not sleep after a claim: drain already-ordered pending rows one at a
 		// time. When empty, the branch above returns to the bounded wait.
