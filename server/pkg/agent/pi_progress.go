@@ -24,10 +24,15 @@ import (
 // growing text already proves it.
 //
 // Only a call that is currently in flight can produce progress, and only with
-// new evidence: changed text or a grown truncation counter. Re-sent snapshots,
-// empty snapshots and updates that arrive after the tool ended carry no new
-// work; treating them as progress would let a stuck tool renew its own silence
-// budget. The tracker keeps only a digest and counters, never the text itself.
+// new evidence: changed text or a truncation counter that exceeds its own
+// historical maximum. The counters are tracked independently so a snapshot
+// that trades one counter down while the other grows cannot lower the first
+// counter's baseline and make its old value look new again. Snapshots whose
+// cumulative fields are absent, negative or all zero carry no sourced evidence
+// and are ignored. Re-sent snapshots, empty snapshots and updates that arrive
+// after the tool ended carry no new work; treating them as progress would let
+// a stuck tool renew its own silence budget. The tracker keeps only a digest
+// and counters, never the text itself.
 type piToolProgress struct {
 	active map[string]struct{}
 	last   map[string]piProgressMark
@@ -90,11 +95,23 @@ func (p *piToolProgress) observe(evt *piStreamEvent) bool {
 	}
 
 	if totals, ok := piTruncationTotals(evt.PartialResult); ok {
-		if !mark.haveTotals || totals.bytes > mark.totalBytes || totals.lines > mark.totalLines {
+		if !mark.haveTotals {
 			mark.haveTotals = true
 			mark.totalBytes = totals.bytes
 			mark.totalLines = totals.lines
 			changed = true
+		} else {
+			// Each counter keeps its own maximum: a snapshot that regresses
+			// one field while growing the other must not lower the regressed
+			// field's baseline.
+			if totals.bytes > mark.totalBytes {
+				mark.totalBytes = totals.bytes
+				changed = true
+			}
+			if totals.lines > mark.totalLines {
+				mark.totalLines = totals.lines
+				changed = true
+			}
 		}
 	}
 
@@ -145,6 +162,9 @@ type piProgressTotals struct {
 // only after the bash tool's snapshot window is exceeded. The windowed
 // outputBytes/outputLines describe the retained tail and stay constant while
 // identical output repeats, so only the total counters are progress evidence.
+// A snapshot that claims truncation without usable counters — fields absent,
+// negative, or both zero — returns false: it cannot establish or extend a
+// baseline.
 func piTruncationTotals(raw json.RawMessage) (piProgressTotals, bool) {
 	if len(raw) == 0 {
 		return piProgressTotals{}, false
@@ -152,9 +172,9 @@ func piTruncationTotals(raw json.RawMessage) (piProgressTotals, bool) {
 	var partial struct {
 		Details struct {
 			Truncation *struct {
-				Truncated  bool  `json:"truncated"`
-				TotalBytes int64 `json:"totalBytes"`
-				TotalLines int64 `json:"totalLines"`
+				Truncated  *bool  `json:"truncated"`
+				TotalBytes *int64 `json:"totalBytes"`
+				TotalLines *int64 `json:"totalLines"`
 			} `json:"truncation"`
 		} `json:"details"`
 	}
@@ -162,8 +182,17 @@ func piTruncationTotals(raw json.RawMessage) (piProgressTotals, bool) {
 		return piProgressTotals{}, false
 	}
 	tr := partial.Details.Truncation
-	if tr == nil || !tr.Truncated {
+	if tr == nil || tr.Truncated == nil || !*tr.Truncated {
 		return piProgressTotals{}, false
 	}
-	return piProgressTotals{bytes: tr.TotalBytes, lines: tr.TotalLines}, true
+	if tr.TotalBytes == nil || tr.TotalLines == nil {
+		return piProgressTotals{}, false
+	}
+	if *tr.TotalBytes < 0 || *tr.TotalLines < 0 {
+		return piProgressTotals{}, false
+	}
+	if *tr.TotalBytes == 0 && *tr.TotalLines == 0 {
+		return piProgressTotals{}, false
+	}
+	return piProgressTotals{bytes: *tr.TotalBytes, lines: *tr.TotalLines}, true
 }

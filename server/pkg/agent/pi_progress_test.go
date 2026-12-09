@@ -111,29 +111,45 @@ func TestPiRPCForwardsOnlyNewToolProgress(t *testing.T) {
 
 // TestPiRPCForwardsTruncationCounterProgress pins the truncated-output
 // contract on the RPC path: once Pi's snapshot window is full and repeated
-// identical lines freeze the visible text, only a strictly growing cumulative
-// total from details.truncation counts as progress. Identical or regressed
-// counters and post-end updates produce nothing.
+// identical lines freeze the visible text, only a cumulative total from
+// details.truncation that exceeds its own historical maximum counts as
+// progress. The sequence includes the cross-regression case — one counter
+// regresses while the other grows, then the first returns to its old value —
+// which must not renew progress a second time. Identical, missing, all-zero,
+// negative and post-end counters produce nothing.
 func TestPiRPCForwardsTruncationCounterProgress(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fixture is POSIX-only")
 	}
 
+	update := func(partial string) string {
+		return `{"type":"tool_execution_update","toolCallId":"call-trunc","toolName":"bash","args":{},"partialResult":` + partial + `}`
+	}
 	truncated := func(totalBytes, totalLines int64) string {
 		return fmt.Sprintf(`{"content":[{"type":"text","text":"same-same-tail"}],"details":{"truncation":{"truncated":true,"totalBytes":%d,"totalLines":%d,"outputBytes":10,"outputLines":2}}}`, totalBytes, totalLines)
+	}
+	invalidTotals := func(fields string) string {
+		return fmt.Sprintf(`{"content":[{"type":"text","text":"same-same-tail"}],"details":{"truncation":{"truncated":true%s}}}`, fields)
 	}
 	events := []string{
 		`{"type":"agent_start"}`,
 		`{"type":"turn_start"}`,
 		`{"type":"tool_execution_start","toolCallId":"call-trunc","toolName":"bash","args":{}}`,
-		`{"type":"tool_execution_update","toolCallId":"call-trunc","toolName":"bash","args":{},"partialResult":{"content":[{"type":"text","text":"same"}],"details":{}}}`,
-		`{"type":"tool_execution_update","toolCallId":"call-trunc","toolName":"bash","args":{},"partialResult":` + truncated(51200, 2002) + `}`,
-		`{"type":"tool_execution_update","toolCallId":"call-trunc","toolName":"bash","args":{},"partialResult":` + truncated(51200, 2002) + `}`,
-		`{"type":"tool_execution_update","toolCallId":"call-trunc","toolName":"bash","args":{},"partialResult":` + truncated(51400, 2002) + `}`,
-		`{"type":"tool_execution_update","toolCallId":"call-trunc","toolName":"bash","args":{},"partialResult":` + truncated(51400, 2003) + `}`,
-		`{"type":"tool_execution_update","toolCallId":"call-trunc","toolName":"bash","args":{},"partialResult":` + truncated(51000, 2001) + `}`,
+		update(`{"content":[{"type":"text","text":"same"}],"details":{}}`),
+		update(truncated(51200, 2002)),
+		update(truncated(51200, 2002)),
+		update(truncated(51400, 2002)),
+		update(truncated(51400, 2003)),
+		update(truncated(51000, 2001)),
+		update(truncated(51000, 2004)),
+		update(truncated(51400, 2003)),
+		update(invalidTotals("")),
+		update(invalidTotals(`,"totalBytes":0,"totalLines":0`)),
+		update(invalidTotals(`,"totalBytes":-1,"totalLines":-1`)),
+		update(truncated(51500, 2004)),
+		update(truncated(51500, 2004)),
 		`{"type":"tool_execution_end","toolCallId":"call-trunc","toolName":"bash","result":{"content":[{"type":"text","text":"done"}]}}`,
-		`{"type":"tool_execution_update","toolCallId":"call-trunc","toolName":"bash","args":{},"partialResult":` + truncated(99999, 9999) + `}`,
+		update(truncated(99999, 9999)),
 		`{"type":"turn_end","message":{"role":"assistant","model":"test"}}`,
 		`{"type":"agent_settled","aborted":false}`,
 	}
@@ -168,7 +184,7 @@ func TestPiRPCForwardsTruncationCounterProgress(t *testing.T) {
 	if result.Status != "completed" {
 		t.Fatalf("result = %+v, want completed", result)
 	}
-	want := []string{"status", "tool-use", "progress", "progress", "progress", "progress", "tool-result"}
+	want := []string{"status", "tool-use", "progress", "progress", "progress", "progress", "progress", "progress", "tool-result"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("message sequence = %v, want %v", got, want)
 	}
@@ -218,6 +234,91 @@ func TestPiToolProgressTruncationCounters(t *testing.T) {
 	p.start("call-1")
 	if !p.observe(event("call-1", "same\nsame\n", true, 51200, 2002)) {
 		t.Fatal("new call inherited the previous call's counters")
+	}
+}
+
+// TestPiToolProgressKeepsPerCounterMaxima pins the cross-regression case: when
+// the two cumulative counters oscillate, a field that regresses must not lower
+// its own historical maximum, so the same pair cannot renew progress twice.
+func TestPiToolProgressKeepsPerCounterMaxima(t *testing.T) {
+	event := func(callID string, totalBytes, totalLines int64) *piStreamEvent {
+		raw := fmt.Sprintf(`{"content":[{"type":"text","text":"constant"}],"details":{"truncation":{"truncated":true,"totalBytes":%d,"totalLines":%d,"outputBytes":10,"outputLines":2}}}`, totalBytes, totalLines)
+		return &piStreamEvent{ToolCallID: callID, PartialResult: json.RawMessage(raw)}
+	}
+	p := newPiToolProgress()
+	p.start("call-1")
+
+	steps := []struct {
+		name  string
+		bytes int64
+		lines int64
+		want  bool
+	}{
+		{"first truncated evidence", 100, 10, true},
+		{"duplicate", 100, 10, false},
+		{"lines grow as bytes regress", 90, 11, true},
+		{"same trade repeated", 90, 11, false},
+		{"bytes return to their old value", 100, 10, false},
+		{"bytes exceed their maximum", 101, 10, true},
+		{"lines exceed their maximum", 101, 12, true},
+		{"both regress", 100, 11, false},
+	}
+	for _, step := range steps {
+		if got := p.observe(event("call-1", step.bytes, step.lines)); got != step.want {
+			t.Fatalf("%s: observe(%d,%d) = %v, want %v", step.name, step.bytes, step.lines, got, step.want)
+		}
+	}
+}
+
+// TestPiToolProgressRejectsInvalidTruncationCounters pins the evidence
+// requirement: truncated snapshots whose cumulative fields are absent, null,
+// all zero or negative prove nothing. They must neither renew progress nor
+// establish a baseline that a later duplicate could match.
+func TestPiToolProgressRejectsInvalidTruncationCounters(t *testing.T) {
+	event := func(callID, details string) *piStreamEvent {
+		raw := fmt.Sprintf(`{"content":[{"type":"text","text":"constant"}],"details":%s}`, details)
+		return &piStreamEvent{ToolCallID: callID, PartialResult: json.RawMessage(raw)}
+	}
+	invalid := []struct {
+		name    string
+		details string
+	}{
+		{"missing totals", `{"truncation":{"truncated":true}}`},
+		{"null totals", `{"truncation":{"truncated":true,"totalBytes":null,"totalLines":null}}`},
+		{"all-zero totals", `{"truncation":{"truncated":true,"totalBytes":0,"totalLines":0}}`},
+		{"negative bytes", `{"truncation":{"truncated":true,"totalBytes":-1,"totalLines":10}}`},
+		{"negative lines", `{"truncation":{"truncated":true,"totalBytes":100,"totalLines":-2}}`},
+	}
+	valid := `{"truncation":{"truncated":true,"totalBytes":100,"totalLines":10}}`
+
+	p := newPiToolProgress()
+	p.start("call-1")
+	if !p.observe(event("call-1", `{}`)) {
+		t.Fatal("initial text baseline did not produce progress")
+	}
+	for _, tc := range invalid {
+		if p.observe(event("call-1", tc.details)) {
+			t.Fatalf("%s produced progress", tc.name)
+		}
+	}
+	if !p.observe(event("call-1", valid)) {
+		t.Fatal("first valid cumulative evidence did not produce progress")
+	}
+	if p.observe(event("call-1", valid)) {
+		t.Fatal("duplicate valid evidence produced progress")
+	}
+
+	// An invalid snapshot after a valid baseline must neither renew progress
+	// nor disturb the stored maxima.
+	p.start("call-2")
+	if !p.observe(event("call-2", valid)) {
+		t.Fatal("baseline for call-2 not accepted")
+	}
+	if p.observe(event("call-2", `{"truncation":{"truncated":true,"totalBytes":-5,"totalLines":-5}}`)) {
+		t.Fatal("negative snapshot after a valid baseline produced progress")
+	}
+	if p.observe(event("call-2", valid)) {
+		t.Fatal("duplicate after an invalid snapshot produced progress")
 	}
 }
 
