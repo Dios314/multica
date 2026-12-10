@@ -13,7 +13,7 @@ import type {
 import type {
   ManualUpdateCheckResult,
   UpdaterDownloadState,
-  UpdaterPreferences,
+  UpdaterPreferencesView,
 } from "../shared/updater-types";
 import type {
   DaemonStatus,
@@ -290,8 +290,8 @@ interface UpdaterAPI {
   ) => () => void;
   downloadUpdate: () => Promise<void>;
   installUpdate: () => Promise<void>;
-  getPreferences: () => Promise<UpdaterPreferences>;
-  setAutomaticUpdates: (enabled: boolean) => Promise<UpdaterPreferences>;
+  getPreferences: () => Promise<UpdaterPreferencesView>;
+  setAutomaticUpdates: (enabled: boolean) => Promise<UpdaterPreferencesView>;
   checkForUpdates: () => Promise<ManualUpdateCheckResult>;
 }
 

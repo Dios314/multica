@@ -362,6 +362,14 @@
     "layout": {
       "title": "Layout e acessibilidade"
     },
+    "reading_width": {
+      "title": "Largura de leitura",
+      "description": "Aplica-se apenas à página da tarefa. Automático alarga a coluna quando o painel de conteúdo tem pelo menos 1600 px.",
+      "auto": "Automático",
+      "comfortable": "Confortável",
+      "wide": "Larga",
+      "full": "Largura total"
+    },
     "density": {
       "title": "Densidade",
       "description": "Altura das linhas em listas de tarefas, busca e barra lateral, e espaçamento no quadro.",
@@ -1544,6 +1552,9 @@
       "automatic_updates_save_failed": "Falha ao salvar as configurações de atualização automática",
       "check_section_title": "Verificar atualizações",
       "check_section_description": "Você receberá um aviso para reiniciar quando o download estiver pronto.",
+      "manual_updates_description": "Esta compilação personalizada é atualizada manualmente, então as atualizações automáticas oficiais ficam desativadas.",
+      "manual_check_description": "Compilação personalizada: instale um instalador personalizado mais recente para atualizar. O serviço oficial de atualizações não é usado.",
+      "check_manual": "Esta é uma compilação personalizada. Instale um instalador personalizado mais recente para atualizar; o serviço oficial de atualizações não é usado.",
       "up_to_date": "Você está na versão mais recente.",
       "downloading": "A v{{version}} está sendo baixada em segundo plano — você será notificado quando estiver pronta para instalar.",
       "check_now": "Verificar agora",

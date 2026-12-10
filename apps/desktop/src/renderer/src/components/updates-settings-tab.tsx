@@ -28,6 +28,7 @@ export function UpdatesSettingsTab() {
   const { t } = useT("settings");
   const [state, setState] = useState<CheckState>({ status: "idle" });
   const [automaticUpdates, setAutomaticUpdates] = useState(true);
+  const [manualUpdates, setManualUpdates] = useState(false);
   const [preferencesReady, setPreferencesReady] = useState(false);
   const [savingPreference, setSavingPreference] = useState(false);
   const currentVersion = window.desktopAPI.appInfo.version;
@@ -60,7 +61,9 @@ export function UpdatesSettingsTab() {
     void window.updater
       .getPreferences()
       .then((preferences) => {
-        if (mounted) setAutomaticUpdates(preferences.automaticUpdates);
+        if (!mounted) return;
+        setAutomaticUpdates(preferences.automaticUpdates);
+        setManualUpdates(preferences.manualUpdates);
       })
       .catch(() => {
         // The main process falls back to enabled when preferences cannot be
@@ -81,6 +84,7 @@ export function UpdatesSettingsTab() {
       try {
         const preferences = await window.updater.setAutomaticUpdates(enabled);
         setAutomaticUpdates(preferences.automaticUpdates);
+        setManualUpdates(preferences.manualUpdates);
         toast.success(t(($) => $.auto_save.toast_saved), {
           id: "settings-auto-save",
         });
@@ -116,9 +120,10 @@ export function UpdatesSettingsTab() {
 
   const failureMessage = state.status !== "error" ? ""
     : state.downloading ? t(($) => $.desktop.updates.download_failed)
-      : state.reason === "network" ? t(($) => $.desktop.updates.check_network)
-        : state.reason === "unavailable" ? t(($) => $.desktop.updates.check_unavailable)
-          : t(($) => $.desktop.updates.check_failed);
+      : state.reason === "manual" ? t(($) => $.desktop.updates.check_manual)
+        : state.reason === "network" ? t(($) => $.desktop.updates.check_network)
+          : state.reason === "unavailable" ? t(($) => $.desktop.updates.check_unavailable)
+            : t(($) => $.desktop.updates.check_failed);
 
   return (
     <SettingsTab
@@ -133,12 +138,16 @@ export function UpdatesSettingsTab() {
 
         <SettingsRow
           label={t(($) => $.desktop.updates.automatic_updates_title)}
-          description={t(($) => $.desktop.updates.automatic_updates_description)}
+          description={t(($) =>
+            manualUpdates
+              ? $.desktop.updates.manual_updates_description
+              : $.desktop.updates.automatic_updates_description,
+          )}
         >
           <Switch
-            checked={automaticUpdates}
+            checked={manualUpdates ? false : automaticUpdates}
             onCheckedChange={handleAutomaticUpdatesChange}
-            disabled={!preferencesReady || savingPreference}
+            disabled={!preferencesReady || savingPreference || manualUpdates}
             aria-label={t(($) => $.desktop.updates.automatic_updates_title)}
           />
         </SettingsRow>
@@ -148,7 +157,13 @@ export function UpdatesSettingsTab() {
           align="start"
           description={
             <>
-              <p>{t(($) => $.desktop.updates.check_section_description)}</p>
+              <p>
+                {t(($) =>
+                  manualUpdates
+                    ? $.desktop.updates.manual_check_description
+                    : $.desktop.updates.check_section_description,
+                )}
+              </p>
               {state.status === "up-to-date" && (
                 <p className="mt-2 inline-flex items-center gap-1.5">
                   <Check className="size-3.5 text-success" />

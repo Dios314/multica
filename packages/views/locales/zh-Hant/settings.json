@@ -356,6 +356,14 @@
     "layout": {
       "title": "版面與輔助功能"
     },
+    "reading_width": {
+      "title": "閱讀寬度",
+      "description": "僅用於任務詳情頁。選擇「自動」時，內容面板達到 1600px 後自動加寬。",
+      "auto": "自動",
+      "comfortable": "舒適",
+      "wide": "寬",
+      "full": "全寬"
+    },
     "density": {
       "title": "資訊密度",
       "description": "任務清單、搜尋結果和側邊欄的列高，以及看板的間距。",
@@ -1532,6 +1540,9 @@
       "automatic_updates_save_failed": "儲存自動更新設定失敗",
       "check_section_title": "檢查更新",
       "check_section_description": "下載完成後會提示重啟。",
+      "manual_updates_description": "此客製版需手動升級，官方自動更新已關閉。",
+      "manual_check_description": "客製版：請安裝更新版本的客製安裝包完成升級，不會使用官方更新服務。",
+      "check_manual": "這是客製版。請安裝更新版本的客製安裝包來升級，不會連線官方更新服務。",
       "up_to_date": "已是最新版本。",
       "downloading": "v{{version}} 正在後臺下載——準備好安裝時會通知你。",
       "check_now": "立即檢查",

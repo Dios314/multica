@@ -209,6 +209,7 @@ describe("setupAutoUpdater", () => {
 
     await expect(invokeIpc("updater:get-preferences")).resolves.toEqual({
       automaticUpdates: true,
+      manualUpdates: false,
     });
 
     await vi.advanceTimersByTimeAsync(5_000);
@@ -238,7 +239,7 @@ describe("setupAutoUpdater", () => {
 
     await expect(
       invokeIpc("updater:set-automatic-updates", false),
-    ).resolves.toEqual({ automaticUpdates: false });
+    ).resolves.toEqual({ automaticUpdates: false, manualUpdates: false });
     expect(
       JSON.parse(
         readFileSync(updaterPreferencesPath(ctx.userDataPath), "utf-8"),
@@ -372,6 +373,61 @@ describe("setupAutoUpdater", () => {
     expect(() => emitUpdater("download-progress", { percent: 42 })).toThrow(
       "boom",
     );
+  });
+});
+
+describe("manual-updates build", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    ctx.userDataPath = mkdtempSync(join(tmpdir(), "multica-updater-manual-"));
+    ctx.handlers.clear();
+    ctx.ipcHandlers.clear();
+    ctx.ipcHandle.mockClear();
+    ctx.ipcHandle.mockImplementation((channel: string, handler: IpcHandler) => {
+      ctx.ipcHandlers.set(channel, handler);
+    });
+    ctx.checkForUpdates.mockClear();
+    ctx.downloadUpdate.mockClear();
+    ctx.quitAndInstall.mockClear();
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    rmSync(ctx.userDataPath, { recursive: true, force: true });
+  });
+
+  it("never contacts the official feed, at startup or on demand", async () => {
+    setupAutoUpdater(() => [], { manualUpdates: true });
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 5_000);
+    expect(ctx.checkForUpdates).not.toHaveBeenCalled();
+
+    await expect(invokeIpc("updater:check")).resolves.toMatchObject({
+      ok: false,
+      reason: "manual",
+    });
+    await invokeIpc("updater:download");
+    await invokeIpc("updater:install");
+    expect(ctx.checkForUpdates).not.toHaveBeenCalled();
+    expect(ctx.downloadUpdate).not.toHaveBeenCalled();
+    expect(ctx.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it("reports the build policy and keeps the preference off", async () => {
+    setupAutoUpdater(() => [], { manualUpdates: true });
+
+    await expect(invokeIpc("updater:get-preferences")).resolves.toEqual({
+      automaticUpdates: false,
+      manualUpdates: true,
+    });
+    await expect(
+      invokeIpc("updater:set-automatic-updates", true),
+    ).resolves.toEqual({ automaticUpdates: false, manualUpdates: true });
+    await expect(invokeIpc("updater:get-download-state")).resolves.toEqual({ status: "idle" });
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(ctx.checkForUpdates).not.toHaveBeenCalled();
   });
 });
 

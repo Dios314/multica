@@ -243,6 +243,26 @@ describe("AppearanceTab", () => {
     expect(state()).toMatchObject({ density: "compact", highContrast: true });
   });
 
+  it("saves the reading width, and resetting brings back the automatic width", async () => {
+    const user = userEvent.setup();
+    render(<AppearanceTab />, { wrapper: Wrapper });
+    const width = () => group("Reading width");
+    expect(within(width()).getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(within(width()).getByRole("button", { name: "Wide" }));
+    expect(state().readingWidth).toBe("wide");
+    await user.click(within(width()).getByRole("button", { name: "Full width" }));
+    expect(state().readingWidth).toBe("full");
+    expect(within(width()).getByRole("button", { name: "Full width" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    expect(state().readingWidth).toBe("auto");
+    expect(within(width()).getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("imports a theme file after confirmation, and removes it again", async () => {
     const user = userEvent.setup();
     render(<AppearanceTab />, { wrapper: Wrapper });

@@ -356,6 +356,14 @@
     "layout": {
       "title": "布局与辅助功能"
     },
+    "reading_width": {
+      "title": "阅读宽度",
+      "description": "仅用于任务详情页。选择“自动”时，内容面板达到 1600px 后自动加宽。",
+      "auto": "自动",
+      "comfortable": "舒适",
+      "wide": "宽",
+      "full": "全宽"
+    },
     "density": {
       "title": "信息密度",
       "description": "任务列表、搜索结果和侧边栏的行高，以及看板的间距。",
@@ -1532,6 +1540,9 @@
       "automatic_updates_save_failed": "保存自动更新设置失败",
       "check_section_title": "检查更新",
       "check_section_description": "下载完成后会提示重启。",
+      "manual_updates_description": "此定制版需手动升级，官方自动更新已关闭。",
+      "manual_check_description": "定制版：请安装更新版本的定制安装包完成升级，不会使用官方更新服务。",
+      "check_manual": "这是定制版。请安装更新版本的定制安装包来升级，不会连接官方更新服务。",
       "up_to_date": "已是最新版本。",
       "downloading": "v{{version}} 正在后台下载——准备好安装时会通知你。",
       "check_now": "立即检查",

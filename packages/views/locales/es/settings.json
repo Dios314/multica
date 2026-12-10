@@ -362,6 +362,14 @@
     "layout": {
       "title": "Diseño y accesibilidad"
     },
+    "reading_width": {
+      "title": "Ancho de lectura",
+      "description": "Solo se aplica a la página de la incidencia. Automático amplía la columna cuando el panel de contenido tiene al menos 1600 px.",
+      "auto": "Automático",
+      "comfortable": "Cómodo",
+      "wide": "Ancho",
+      "full": "Ancho completo"
+    },
     "density": {
       "title": "Densidad",
       "description": "Altura de las filas en listas de incidencias, búsqueda y la barra lateral, y espaciado en el tablero.",
@@ -1544,6 +1552,9 @@
       "automatic_updates_save_failed": "Error al guardar la configuración de actualizaciones automáticas",
       "check_section_title": "Buscar actualizaciones",
       "check_section_description": "Se te pedirá reiniciar cuando la descarga esté lista.",
+      "manual_updates_description": "Esta compilación personalizada se actualiza manualmente, por lo que las actualizaciones automáticas oficiales están desactivadas.",
+      "manual_check_description": "Compilación personalizada: instala un instalador personalizado más reciente para actualizar. No se usa el servicio de actualización oficial.",
+      "check_manual": "Es una compilación personalizada. Instala un instalador personalizado más reciente para actualizarla; no se usa el servicio de actualización oficial.",
       "up_to_date": "Tienes la última versión.",
       "downloading": "v{{version}} se está descargando en segundo plano: te avisaremos cuando esté lista para instalar.",
       "check_now": "Buscar ahora",

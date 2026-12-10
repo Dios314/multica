@@ -15,6 +15,7 @@ import { pathToFileURL } from "url";
 import { electronApp, optimizer, is } from "@electron-toolkit/utils";
 import fixPath from "fix-path";
 import { createElectronBusyInstallPrompt, setupAutoUpdater } from "./updater";
+import { MANUAL_UPDATES_BUILD } from "./custom-build";
 import { getEffectiveDialogLocale, setAppDialogLocale } from "./dialog-locale";
 import {
   prepareDaemonForUpdateInstall,
@@ -1319,6 +1320,7 @@ if (!gotTheLock) {
 
     // Register first so the update quit gate can block daemon autoStop.
     const updaterController = setupAutoUpdater(() => mainWindows.all(), {
+      manualUpdates: MANUAL_UPDATES_BUILD,
       // Windows only (the updater ignores it elsewhere): stop the bundled
       // daemon before the installer runs so multica.exe is replaced. #8823
       daemonGate: {

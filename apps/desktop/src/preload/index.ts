@@ -5,7 +5,7 @@ import type { FreezeBreadcrumb } from "../shared/freeze-breadcrumb";
 import type {
   ManualUpdateCheckResult,
   UpdaterDownloadState,
-  UpdaterPreferences,
+  UpdaterPreferencesView,
 } from "../shared/updater-types";
 import {
   RENDERER_ROUTE_CONTEXT_CHANNEL,
@@ -614,9 +614,9 @@ const updaterAPI = {
   },
   downloadUpdate: () => ipcRenderer.invoke("updater:download"),
   installUpdate: () => ipcRenderer.invoke("updater:install"),
-  getPreferences: (): Promise<UpdaterPreferences> =>
+  getPreferences: (): Promise<UpdaterPreferencesView> =>
     ipcRenderer.invoke("updater:get-preferences"),
-  setAutomaticUpdates: (enabled: boolean): Promise<UpdaterPreferences> =>
+  setAutomaticUpdates: (enabled: boolean): Promise<UpdaterPreferencesView> =>
     ipcRenderer.invoke("updater:set-automatic-updates", enabled),
   checkForUpdates: (): Promise<ManualUpdateCheckResult> =>
     ipcRenderer.invoke("updater:check"),

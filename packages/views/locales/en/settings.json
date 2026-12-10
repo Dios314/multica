@@ -362,6 +362,14 @@
     "layout": {
       "title": "Layout and accessibility"
     },
+    "reading_width": {
+      "title": "Reading width",
+      "description": "Applies to the issue page only. Auto widens the column when the content panel is at least 1600px wide.",
+      "auto": "Auto",
+      "comfortable": "Comfortable",
+      "wide": "Wide",
+      "full": "Full width"
+    },
     "density": {
       "title": "Density",
       "description": "Row height in issue lists, search and the sidebar, and spacing on the board.",
@@ -1544,6 +1552,9 @@
       "automatic_updates_save_failed": "Failed to save automatic update settings",
       "check_section_title": "Check for updates",
       "check_section_description": "You'll be prompted to restart when the download is ready.",
+      "manual_updates_description": "This custom build is upgraded manually, so official automatic updates are off.",
+      "manual_check_description": "Custom build: install a newer custom installer to upgrade. The official update service is not used.",
+      "check_manual": "This is a custom build. Install a newer custom installer to upgrade; the official update service is not used.",
       "up_to_date": "You're on the latest version.",
       "downloading": "v{{version}} is downloading in the background — you'll be notified when it's ready to install.",
       "check_now": "Check now",

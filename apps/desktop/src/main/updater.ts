@@ -3,7 +3,7 @@ import { app, type BrowserWindow, type MessageBoxOptions, ipcMain } from "electr
 import type {
   ManualUpdateCheckResult,
   UpdaterDownloadState,
-  UpdaterPreferences,
+  UpdaterPreferencesView,
 } from "../shared/updater-types";
 import {
   DEFAULT_UPDATER_PREFERENCES,
@@ -75,6 +75,11 @@ export interface UpdaterDaemonGate {
 export interface SetupAutoUpdaterOptions {
   daemonGate?: UpdaterDaemonGate;
   platform?: NodeJS.Platform;
+  /**
+   * Custom builds never contact the official feed: no startup or periodic
+   * checks, and the manual check, download, and install paths stay local.
+   */
+  manualUpdates?: boolean;
   onDownloadStateChange?: (state: UpdaterDownloadState) => void;
 }
 
@@ -217,10 +222,47 @@ function sendToLiveRenderer(
   }
 }
 
+/**
+ * Update IPC for a custom build. Everything resolves locally so neither the
+ * background schedule nor "Check for updates" can offer the official package
+ * that would replace this build; the settings page explains manual upgrades.
+ */
+function setupManualUpdatesIpc(): AutoUpdaterController {
+  const preferences: UpdaterPreferencesView = {
+    automaticUpdates: false,
+    manualUpdates: true,
+  };
+  const checkForUpdates = async (): Promise<ManualUpdateCheckResult> => ({
+    ok: false,
+    reason: "manual",
+    error: "Custom build: install a newer custom installer to update.",
+  });
+  ipcMain.handle("updater:get-download-state", (): UpdaterDownloadState => ({ status: "idle" }));
+  // Older renderer bundles may still call these; keep them harmless.
+  ipcMain.handle("updater:download", () => Promise.resolve());
+  ipcMain.handle("updater:install", () => Promise.resolve());
+  ipcMain.handle(
+    "updater:get-preferences",
+    async (): Promise<UpdaterPreferencesView> => preferences,
+  );
+  ipcMain.handle(
+    "updater:set-automatic-updates",
+    async (): Promise<UpdaterPreferencesView> => preferences,
+  );
+  ipcMain.handle("updater:check", checkForUpdates);
+  return {
+    checkForUpdates,
+    installUpdate: async () => {},
+    getDownloadState: () => ({ status: "idle" }),
+  };
+}
+
 export function setupAutoUpdater(
   getMainWindows: () => readonly BrowserWindow[],
   options: SetupAutoUpdaterOptions = {},
 ): AutoUpdaterController {
+  if (options.manualUpdates) return setupManualUpdatesIpc();
+
   // Every main window mounts the update banner, so each one hears progress.
   const broadcast = (channel: RendererChannel, payload: unknown) => {
     for (const win of getMainWindows()) sendToLiveRenderer(win, channel, payload);
@@ -426,15 +468,15 @@ export function setupAutoUpdater(
 
   ipcMain.handle(
     "updater:get-preferences",
-    async (): Promise<UpdaterPreferences> => {
+    async (): Promise<UpdaterPreferencesView> => {
       await preferencesReady;
-      return { automaticUpdates: automaticUpdatesEnabled };
+      return { automaticUpdates: automaticUpdatesEnabled, manualUpdates: false };
     },
   );
 
   ipcMain.handle(
     "updater:set-automatic-updates",
-    async (_event, enabled: unknown): Promise<UpdaterPreferences> => {
+    async (_event, enabled: unknown): Promise<UpdaterPreferencesView> => {
       if (typeof enabled !== "boolean") {
         throw new TypeError("automaticUpdates must be a boolean");
       }
@@ -456,7 +498,7 @@ export function setupAutoUpdater(
         scheduleBackgroundChecks();
       }
 
-      return preferences;
+      return { automaticUpdates: enabled, manualUpdates: false };
     },
   );
 

@@ -25,6 +25,9 @@ const translations = {
       automatic_updates_save_failed: "Failed to save update settings",
       check_section_title: "Check for updates",
       check_section_description: "Check manually",
+      manual_updates_description: "Custom build: upgrades are manual",
+      manual_check_description: "Install a newer custom installer to upgrade",
+      check_manual: "Custom build: install a newer custom installer",
       up_to_date: "Up to date",
       downloading: "Downloading v{{version}}",
       check_now: "Check now",
@@ -69,6 +72,7 @@ describe("UpdatesSettingsTab", () => {
   beforeEach(() => {
     mocks.getPreferences.mockReset().mockResolvedValue({
       automaticUpdates: true,
+      manualUpdates: false,
     });
     mocks.setAutomaticUpdates.mockReset();
     mocks.checkForUpdates.mockReset();
@@ -149,8 +153,8 @@ describe("UpdatesSettingsTab", () => {
   });
 
   it("loads the persisted preference and saves changes from the switch", async () => {
-    mocks.getPreferences.mockResolvedValue({ automaticUpdates: false });
-    mocks.setAutomaticUpdates.mockResolvedValue({ automaticUpdates: true });
+    mocks.getPreferences.mockResolvedValue({ automaticUpdates: false, manualUpdates: false });
+    mocks.setAutomaticUpdates.mockResolvedValue({ automaticUpdates: true, manualUpdates: false });
     render(<UpdatesSettingsTab />);
 
     const toggle = screen.getByRole("switch", {
@@ -171,5 +175,23 @@ describe("UpdatesSettingsTab", () => {
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Settings saved", {
       id: "settings-auto-save",
     });
+  });
+
+  it("explains manual upgrades on a custom build and keeps the official feed off", async () => {
+    mocks.getPreferences.mockResolvedValue({ automaticUpdates: false, manualUpdates: true });
+    mocks.checkForUpdates.mockResolvedValue({ ok: false, reason: "manual", error: "internal" });
+    render(<UpdatesSettingsTab />);
+
+    expect(await screen.findByText("Custom build: upgrades are manual")).toBeInTheDocument();
+    expect(screen.getByText("Install a newer custom installer to upgrade")).toBeInTheDocument();
+    const toggle = screen.getByRole("switch", { name: "Automatic background updates" });
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(toggle).toHaveAttribute("data-disabled");
+
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Custom build: install a newer custom installer",
+    );
+    expect(mocks.setAutomaticUpdates).not.toHaveBeenCalled();
   });
 });

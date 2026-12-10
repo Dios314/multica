@@ -87,6 +87,12 @@ describe("sanitizeAppearance", () => {
     expect(sanitizeAppearance({ theme: "solarized" }).theme).toBe("solarized");
   });
 
+  it("accepts a pinned reading width and defaults to auto", () => {
+    expect(sanitizeAppearance({ readingWidth: "full" }).readingWidth).toBe("full");
+    expect(sanitizeAppearance({ readingWidth: "extra" }).readingWidth).toBe("auto");
+    expect(sanitizeAppearance(null).readingWidth).toBe("auto");
+  });
+
   it("accepts installed CJK families and follow-the-interface values", () => {
     expect(
       sanitizeAppearance({ uiCjkFont: "local:Hiragino Sans GB", contentCjkFont: "ui", contentFont: "serif" }),

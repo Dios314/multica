@@ -92,17 +92,9 @@ O Desktop também exibe um ícone do daemon local na barra de menus do macOS (mo
 
 ## Atualizando o Desktop
 
-A atualização automática vem ativada por padrão. O aplicativo verifica e baixa novas versões em segundo plano; ao concluir o download, você pode reiniciar para instalar imediatamente ou deixar instalar ao fechar o app na próxima vez. Em **Configurações → Atualizações**, você pode desativar verificações automáticas ou buscar novas versões manualmente.
+Esta compilação é distribuída fora do canal oficial de lançamentos, então é atualizada manualmente. Verificações e downloads automáticos ficam desativados; **Configurações → Atualizações** explica o caminho de atualização e nunca acessa o serviço oficial. Instale uma compilação personalizada mais recente por cima da versão atual; os dados locais e as configurações são mantidos.
 
-Se uma verificação manual ou um download falhar, Configurações mostra uma mensagem curta e um botão **Tentar novamente**. Você pode continuar usando a versão atual enquanto tenta de novo.
-
-As atualizações são distribuídas por sistema operacional e arquitetura de CPU:
-
-- Windows arm64 e macOS x64 (Intel) usam, cada um, seu próprio feed de atualização;
-- todas as demais arquiteturas usam o feed padrão;
-- o aplicativo escolhe automaticamente o feed correspondente, sem necessidade de seleção manual;
-- no Linux, a atualização automática funciona apenas para `.AppImage`; atualize `.deb` e `.rpm` instalando o novo pacote por cima do antigo;
-- se a atualização automática falhar, instale da mesma forma por cima usando o instalador correspondente da página de downloads.
+Use o instalador personalizado correspondente à sua plataforma e arquitetura de processador.
 
 ## Conectando a uma instância auto-hospedada
 

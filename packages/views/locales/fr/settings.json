@@ -362,6 +362,14 @@
     "layout": {
       "title": "Mise en page et accessibilité"
     },
+    "reading_width": {
+      "title": "Largeur de lecture",
+      "description": "S'applique uniquement à la page du ticket. Auto élargit la colonne lorsque le panneau de contenu fait au moins 1600 px.",
+      "auto": "Auto",
+      "comfortable": "Confortable",
+      "wide": "Large",
+      "full": "Pleine largeur"
+    },
     "density": {
       "title": "Densité",
       "description": "Hauteur des lignes dans les listes de tickets, la recherche et la barre latérale, et espacement du tableau.",
@@ -1544,6 +1552,9 @@
       "automatic_updates_save_failed": "Échec de l'enregistrement des réglages de mise à jour automatique",
       "check_section_title": "Rechercher des mises à jour",
       "check_section_description": "Vous serez invité à redémarrer une fois le téléchargement terminé.",
+      "manual_updates_description": "Cette version personnalisée se met à jour manuellement : les mises à jour automatiques officielles sont désactivées.",
+      "manual_check_description": "Version personnalisée : installez un programme d'installation personnalisé plus récent pour mettre à jour. Le service de mise à jour officiel n'est pas utilisé.",
+      "check_manual": "Il s'agit d'une version personnalisée. Installez un programme d'installation personnalisé plus récent pour la mettre à jour ; le service de mise à jour officiel n'est pas utilisé.",
       "up_to_date": "Vous avez la dernière version.",
       "downloading": "La v{{version}} se télécharge en arrière-plan — vous serez averti quand elle sera prête à installer.",
       "check_now": "Vérifier maintenant",
