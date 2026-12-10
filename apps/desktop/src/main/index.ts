@@ -62,6 +62,10 @@ import {
 import { setupDaemonTray, type DaemonTrayController } from "./daemon-tray";
 import { createRendererWebPreferences } from "./renderer-web-preferences";
 import { getAppVersion } from "./app-version";
+import {
+  createCloseToTrayState,
+  installCloseToTray,
+} from "./window-close-behavior";
 import { loadRuntimeConfig } from "./runtime-config-loader";
 import type { RuntimeConfigResult } from "../shared/runtime-config";
 import {
@@ -205,6 +209,9 @@ function freezeBreadcrumbPath(): string {
 
 const mainWindows = new MainWindowRegistry<BrowserWindow>();
 const issueWindows = new Set<BrowserWindow>();
+// Windows main windows hide to the daemon tray on close until a real quit
+// (tray/menu Quit, update install, OS session end) is underway.
+const closeToTrayState = createCloseToTrayState();
 const issueWindowPaths = new WeakMap<BrowserWindow, string>();
 const authSessionCoordinator = new AuthSessionCoordinator<BrowserWindow>(
   (window) => {
@@ -635,6 +642,7 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
     // macOS Dock click) reopens it; closing any other window forgets it.
     if (mainWindows.size === 1) saveWindowSession();
   });
+  installCloseToTray(window, closeToTrayState);
 
   const windowId = window.id;
   window.on("closed", () => {
@@ -1442,19 +1450,24 @@ if (!gotTheLock) {
 
     // Registered after the updater and daemon gates, so a quit they hold
     // (busy daemon, pending install) leaves the session writable; only the
-    // quit that actually proceeds freezes it.
+    // quit that actually proceeds freezes it and lets Windows main windows
+    // close instead of hiding back to the tray.
     app.on("before-quit", (event) => {
       if (event.defaultPrevented) return;
+      closeToTrayState.quitting = true;
       freezeWindowSession();
     });
     app.on("will-quit", () => {
       daemonTrayController?.destroy();
       daemonTrayController = null;
     });
-    // macOS quitAndInstall closes every window before before-quit fires.
-    if (process.platform === "darwin") {
-      nativeAutoUpdater.on("before-quit-for-update", freezeWindowSession);
-    }
+    // quitAndInstall closes every window before before-quit fires, so this is
+    // the only signal that the close is an update install rather than the
+    // user's X. macOS also freezes the window session here.
+    nativeAutoUpdater.on("before-quit-for-update", () => {
+      closeToTrayState.quitting = true;
+      if (process.platform === "darwin") freezeWindowSession();
+    });
 
     app.on("activate", () => {
       const window = ensureMainWindow();
