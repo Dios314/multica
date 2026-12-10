@@ -69,7 +69,8 @@
       "expo-modules-core@57.0.21": "apps/mobile/patches/expo-modules-core@57.0.21.patch",
       "@tiptap/y-tiptap@3.3.1": "patches/@tiptap__y-tiptap@3.3.1.patch",
       "micromark-extension-gfm-autolink-literal@2.1.0": "patches/micromark-extension-gfm-autolink-literal@2.1.0.patch",
-      "@tiptap/react@3.31.3": "patches/@tiptap__react@3.31.3.patch"
+      "@tiptap/react@3.31.3": "patches/@tiptap__react@3.31.3.patch",
+      "app-builder-lib@26.8.1": "patches/app-builder-lib@26.8.1.patch"
     }
   },
   "devDependencies": {

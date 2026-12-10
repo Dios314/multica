@@ -1,0 +1,74 @@
+diff --git a/out/node-module-collector/pnpmNodeModulesCollector.js b/out/node-module-collector/pnpmNodeModulesCollector.js
+index 602599280ab621d078748187bb6b4ae9431c1739..cadb1287e97b57488759a87a6262a1f0ac28a51f 100644
+--- a/out/node-module-collector/pnpmNodeModulesCollector.js
++++ b/out/node-module-collector/pnpmNodeModulesCollector.js
+@@ -54,16 +54,28 @@ class PnpmNodeModulesCollector extends nodeModulesCollector_1.NodeModulesCollect
+     }
+     async collectAllDependencies(tree) {
+         var _a, _b;
++        // pnpm --depth Infinity emits the same package subtree once per occurrence; dedupe by id
++        const seen = (this._seenDependencyIds = this._seenDependencyIds || new Set());
+         // Collect regular dependencies
+         for (const [key, value] of Object.entries(tree.dependencies || {})) {
++            const id = `${key}@${value.version}`;
++            if (seen.has(id)) {
++                continue;
++            }
++            seen.add(id);
+             const pkg = await this.cache.locatePackageVersion({ pkgName: key, parentDir: this.rootDir, requiredRange: value.version });
+-            this.allDependencies.set(`${key}@${value.version}`, { ...value, path: (_a = pkg === null || pkg === void 0 ? void 0 : pkg.packageDir) !== null && _a !== void 0 ? _a : value.path });
++            this.allDependencies.set(id, { ...value, path: (_a = pkg === null || pkg === void 0 ? void 0 : pkg.packageDir) !== null && _a !== void 0 ? _a : value.path });
+             await this.collectAllDependencies(value);
+         }
+         // Collect optional dependencies if they exist
+         for (const [key, value] of Object.entries(tree.optionalDependencies || {})) {
++            const id = `${key}@${value.version}`;
++            if (seen.has(id)) {
++                continue;
++            }
++            seen.add(id);
+             const pkg = await this.cache.locatePackageVersion({ pkgName: key, parentDir: this.rootDir, requiredRange: value.version });
+-            this.allDependencies.set(`${key}@${value.version}`, { ...value, path: (_b = pkg === null || pkg === void 0 ? void 0 : pkg.packageDir) !== null && _b !== void 0 ? _b : value.path });
++            this.allDependencies.set(id, { ...value, path: (_b = pkg === null || pkg === void 0 ? void 0 : pkg.packageDir) !== null && _b !== void 0 ? _b : value.path });
+             await this.collectAllDependencies(value);
+         }
+     }
+diff --git a/out/util/pathManager.js b/out/util/pathManager.js
+index 37a121417db2cd74b70b2e6efab331b1c50e3519..b7e5962d921ab64b3f5c07993abf09b6969699a5 100644
+--- a/out/util/pathManager.js
++++ b/out/util/pathManager.js
+@@ -6,6 +6,12 @@ exports.getVendorPath = getVendorPath;
+ const path = require("path");
+ const root = path.join(__dirname, "..", "..");
+ function getTemplatePath(file) {
++    if (file === "nsis") {
++        const nsisOverride = process.env.ELECTRON_BUILDER_NSIS_TEMPLATES_DIR;
++        if (nsisOverride != null && nsisOverride.trim() !== "") {
++            return path.normalize(nsisOverride.trim());
++        }
++    }
+     return path.join(root, "templates", file);
+ }
+ function getVendorPath(file) {
+diff --git a/out/winPackager.js b/out/winPackager.js
+index ac1706f98ea50a3429afddd58e4b192dbde2540e..38d444d3e713ed765228a2d0cdea67be7f60ab42 100644
+--- a/out/winPackager.js
++++ b/out/winPackager.js
+@@ -181,7 +181,16 @@ class WinPackager extends platformPackager_1.PlatformPackager {
+         }
+         const timer = (0, timer_1.time)("wine&sign");
+         // rcedit crashed of executed using wine, resourcehacker works
+-        if (process.platform === "win32" || process.platform === "darwin") {
++        if (process.platform === "win32" && process.env.ELECTRON_BUILDER_RCEDIT_PATH) {
++            // Local build-machine workaround: app-builder downloads winCodeSign,
++            // whose archive cannot be extracted without symlink privileges here.
++            const rceditExe = path.join(process.env.ELECTRON_BUILDER_RCEDIT_PATH, process.arch === "ia32" ? "rcedit-x86.exe" : "rcedit-x64.exe");
++            const result = require("child_process").spawnSync(rceditExe, args, { stdio: "inherit" });
++            if (result.status !== 0) {
++                throw new Error(`rcedit failed with status ${result.status} (${rceditExe})`);
++            }
++        }
++        else if (process.platform === "win32" || process.platform === "darwin") {
+             await (0, builder_util_1.executeAppBuilder)(["rcedit", "--args", JSON.stringify(args)], undefined /* child-process */, {}, 3 /* retry three times */);
+         }
+         else if (this.info.framework.name === "electron") {
