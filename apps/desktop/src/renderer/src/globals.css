@@ -82,6 +82,18 @@ html[lang="zh-TW"] {
   );
 }
 
+/* The attachment viewer is a body-level overlay, so it cannot inherit the tab
+   bar's clearance. Without this, its right-aligned controls sit under the
+   native close button and a click meant for "close the preview" closes the
+   window instead. Keep the same 8px pad when the overlay is absent. */
+body[data-titlebar-overlay="true"]
+  [data-slot="attachment-preview-topbar"][data-surface="viewer"] {
+  padding-right: max(
+    0.5rem,
+    calc(100vw - env(titlebar-area-width, calc(100vw - 138px)) - env(titlebar-area-x, 0px))
+  );
+}
+
 @source "../../../../../packages/ui/**/*.tsx";
 @source "../../../../../packages/core/**/*.{ts,tsx}";
 @source "../../../../../packages/views/**/*.{ts,tsx}";

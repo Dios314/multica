@@ -80,3 +80,20 @@ export function useWindowChrome(): WindowChromeGeometry {
 
   return resolveWindowChromeGeometry(os, isFullScreen);
 }
+
+// Full-window overlays (the attachment viewer) portal to `document.body`,
+// outside any element that carries `data-titlebar-overlay`. Mirror the flag
+// onto the body so their CSS can reserve the caption-button width instead of
+// letting the native close button sit on top of the overlay's own controls.
+export function useTitleBarOverlayAttribute(): void {
+  const { hasTitleBarOverlay } = useWindowChrome();
+
+  useEffect(() => {
+    if (!hasTitleBarOverlay) {
+      document.body.removeAttribute("data-titlebar-overlay");
+      return;
+    }
+    document.body.setAttribute("data-titlebar-overlay", "true");
+    return () => document.body.removeAttribute("data-titlebar-overlay");
+  }, [hasTitleBarOverlay]);
+}

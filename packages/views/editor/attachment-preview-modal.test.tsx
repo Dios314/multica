@@ -783,6 +783,21 @@ describe("AttachmentPreviewModal — streamed media (MUL-8892)", () => {
 });
 
 describe("AttachmentPreviewModal — controls", () => {
+  it("marks the viewer's top bar so desktop CSS can clear the window caption buttons", () => {
+    const att = makeAttachment({ filename: "shot.png", content_type: "image/png" });
+    render(<AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />);
+    const topbar = document.querySelector('[data-slot="attachment-preview-topbar"]');
+    expect(topbar).not.toBeNull();
+    expect(topbar).toHaveAttribute("data-surface", "viewer");
+  });
+
+  it("marks the standalone page surface so it skips the viewer's caption clearance", () => {
+    render(<AttachmentPreviewStandalone attachment={makeAttachment({ filename: "example.txt", content_type: "text/plain" })} />);
+    const topbar = document.querySelector('[data-slot="attachment-preview-topbar"]');
+    expect(topbar).not.toBeNull();
+    expect(topbar).toHaveAttribute("data-surface", "page");
+  });
+
   it("ESC closes the modal", () => {
     const onClose = vi.fn();
     const att = makeAttachment({ filename: "manual.pdf", content_type: "application/pdf" });

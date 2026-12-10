@@ -998,6 +998,8 @@ function PreviewPanel({
   return (
     <>
       <header
+        data-slot="attachment-preview-topbar"
+        data-surface={surface}
         className="dark @container grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 pl-3 pr-2 text-foreground"
         style={surface === "viewer" ? DRAG : undefined}
       >

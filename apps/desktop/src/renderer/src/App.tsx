@@ -29,6 +29,7 @@ import { useTabStore } from "./stores/tab-store";
 import { useWindowOverlayStore } from "./stores/window-overlay-store";
 import { useOpenSettingsShortcut } from "./hooks/use-open-settings-shortcut";
 import { useTabSelectionShortcut } from "./hooks/use-tab-selection-shortcut";
+import { useTitleBarOverlayAttribute } from "./hooks/use-window-chrome";
 import { useDaemonIPCBridge } from "./platform/daemon-ipc-bridge";
 import { syncDaemonOnLogin } from "./platform/daemon-login-sync";
 import { createDesktopLocaleAdapter } from "./platform/i18n-adapter";
@@ -542,6 +543,8 @@ export default function App() {
   const windowContext =
     window.desktopAPI.windowContext ?? { kind: "main" as const };
   useCmdWCloseTab();
+  // Body-level marker for overlays that portal outside the window chrome.
+  useTitleBarOverlayAttribute();
   // Mounted at the App root for the same reason as Cmd+W: the chord has to
   // work in every renderer state, not only inside the tab shell.
   useOpenSettingsShortcut();

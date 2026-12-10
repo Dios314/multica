@@ -7,6 +7,7 @@ import {
   TRAFFIC_LIGHT_CLEARANCE,
   WINDOW_TOOLBAR_CLEARANCE,
   resolveWindowChromeGeometry,
+  useTitleBarOverlayAttribute,
   useWindowChrome,
 } from "./use-window-chrome";
 
@@ -100,6 +101,47 @@ describe("useWindowChrome", () => {
     render(<ChromeProbe />);
     expect(screen.getByTestId("chrome-probe")).toHaveAttribute("data-leading", "12");
     expect(screen.getByTestId("chrome-probe")).toHaveAttribute("data-width", "124");
+  });
+});
+
+describe("useTitleBarOverlayAttribute", () => {
+  afterEach(() => {
+    delete (window as unknown as { desktopAPI?: unknown }).desktopAPI;
+    document.body.removeAttribute("data-titlebar-overlay");
+  });
+
+  function AttributeProbe() {
+    useTitleBarOverlayAttribute();
+    return null;
+  }
+
+  function stubWindow(os: "macos" | "windows" | "linux", isFullScreen: boolean) {
+    Object.defineProperty(window, "desktopAPI", {
+      configurable: true,
+      value: {
+        appInfo: { version: "0.14.3", os },
+        isFullScreen: () => isFullScreen,
+        onFullScreenChanged: () => () => {},
+      },
+    });
+  }
+
+  it("marks the body while Windows caption buttons overlay the content", () => {
+    stubWindow("windows", false);
+    render(<AttributeProbe />);
+    expect(document.body).toHaveAttribute("data-titlebar-overlay", "true");
+  });
+
+  it("leaves the body unmarked in Windows fullscreen", () => {
+    stubWindow("windows", true);
+    render(<AttributeProbe />);
+    expect(document.body).not.toHaveAttribute("data-titlebar-overlay");
+  });
+
+  it("leaves the body unmarked on macOS and Linux", () => {
+    stubWindow("macos", false);
+    render(<AttributeProbe />);
+    expect(document.body).not.toHaveAttribute("data-titlebar-overlay");
   });
 });
 
