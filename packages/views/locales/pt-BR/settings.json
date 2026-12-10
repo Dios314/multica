@@ -362,6 +362,14 @@
     "layout": {
       "title": "Layout e acessibilidade"
     },
+    "reading_width": {
+      "title": "Largura de leitura",
+      "description": "Aplica-se apenas à página da tarefa. Automático alarga a coluna quando o painel de conteúdo tem pelo menos 1600 px.",
+      "auto": "Automático",
+      "comfortable": "Confortável",
+      "wide": "Larga",
+      "full": "Largura total"
+    },
     "density": {
       "title": "Densidade",
       "description": "Altura das linhas em listas de tarefas, busca e barra lateral, e espaçamento no quadro.",

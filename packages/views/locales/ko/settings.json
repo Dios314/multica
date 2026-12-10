@@ -356,6 +356,14 @@
     "layout": {
       "title": "레이아웃 및 접근성"
     },
+    "reading_width": {
+      "title": "읽기 너비",
+      "description": "이슈 페이지에만 적용됩니다. 자동을 선택하면 콘텐츠 패널이 1600px 이상일 때 열이 넓어집니다.",
+      "auto": "자동",
+      "comfortable": "편안하게",
+      "wide": "넓게",
+      "full": "전체 너비"
+    },
     "density": {
       "title": "밀도",
       "description": "이슈 목록, 검색 결과, 사이드바의 행 높이와 보드의 간격.",

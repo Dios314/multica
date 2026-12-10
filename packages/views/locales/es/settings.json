@@ -362,6 +362,14 @@
     "layout": {
       "title": "Diseño y accesibilidad"
     },
+    "reading_width": {
+      "title": "Ancho de lectura",
+      "description": "Solo se aplica a la página de la incidencia. Automático amplía la columna cuando el panel de contenido tiene al menos 1600 px.",
+      "auto": "Automático",
+      "comfortable": "Cómodo",
+      "wide": "Ancho",
+      "full": "Ancho completo"
+    },
     "density": {
       "title": "Densidad",
       "description": "Altura de las filas en listas de incidencias, búsqueda y la barra lateral, y espaciado en el tablero.",

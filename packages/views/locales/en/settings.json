@@ -362,6 +362,14 @@
     "layout": {
       "title": "Layout and accessibility"
     },
+    "reading_width": {
+      "title": "Reading width",
+      "description": "Applies to the issue page only. Auto widens the column when the content panel is at least 1600px wide.",
+      "auto": "Auto",
+      "comfortable": "Comfortable",
+      "wide": "Wide",
+      "full": "Full width"
+    },
     "density": {
       "title": "Density",
       "description": "Row height in issue lists, search and the sidebar, and spacing on the board.",

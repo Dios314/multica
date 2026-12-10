@@ -356,6 +356,14 @@
     "layout": {
       "title": "版面與輔助功能"
     },
+    "reading_width": {
+      "title": "閱讀寬度",
+      "description": "僅用於任務詳情頁。選擇「自動」時，內容面板達到 1600px 後自動加寬。",
+      "auto": "自動",
+      "comfortable": "舒適",
+      "wide": "寬",
+      "full": "全寬"
+    },
     "density": {
       "title": "資訊密度",
       "description": "任務清單、搜尋結果和側邊欄的列高，以及看板的間距。",

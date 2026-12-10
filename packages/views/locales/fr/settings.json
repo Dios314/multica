@@ -362,6 +362,14 @@
     "layout": {
       "title": "Mise en page et accessibilité"
     },
+    "reading_width": {
+      "title": "Largeur de lecture",
+      "description": "S'applique uniquement à la page du ticket. Auto élargit la colonne lorsque le panneau de contenu fait au moins 1600 px.",
+      "auto": "Auto",
+      "comfortable": "Confortable",
+      "wide": "Large",
+      "full": "Pleine largeur"
+    },
     "density": {
       "title": "Densité",
       "description": "Hauteur des lignes dans les listes de tickets, la recherche et la barre latérale, et espacement du tableau.",

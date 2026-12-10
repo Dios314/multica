@@ -752,7 +752,7 @@ const mockTimeline: TimelineEntry[] = [
 import { IssueDetail, groupSubIssuesByStage } from "./issue-detail";
 import { InboxArchiveButton, InboxOpenBar } from "../../inbox/components/inbox-bar";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
-import { READING_COLUMN } from "../../layout/reading-column";
+import { ISSUE_READING_WIDTH_CLASS } from "../../layout/reading-column";
 import {
   IssueSurfaceSelectionProvider,
   useCreateIssueSurfaceSelection,
@@ -762,7 +762,7 @@ import {
 // Helpers
 // ---------------------------------------------------------------------------
 
-const READING_COLUMN_SELECTOR = READING_COLUMN.split(" ").map((cls) => `.${CSS.escape(cls)}`).join("");
+const READING_COLUMN_SELECTOR = '[data-mc="issue-reading-column"]';
 
 function createTestQueryClient() {
   return new QueryClient({
@@ -1180,6 +1180,46 @@ describe("IssueDetail (shared)", () => {
     expect(skeletonGutters).toEqual(
       horizontalGutters(container.querySelector(READING_COLUMN_SELECTOR)),
     );
+  });
+
+  it("sizes the column from the saved reading width and keeps a manual choice over auto", async () => {
+    mockApiObj.getIssue.mockResolvedValue(mockIssue);
+    useAppearanceStore.getState().set({ readingWidth: "auto" });
+    const autoRender = renderIssueDetail();
+    await waitFor(() => {
+      expect(screen.getByText("Implement authentication")).toBeInTheDocument();
+    });
+    const autoColumn = autoRender.container.querySelector(READING_COLUMN_SELECTOR);
+    for (const cls of ISSUE_READING_WIDTH_CLASS.auto.split(" ")) {
+      expect(autoColumn).toHaveClass(cls);
+    }
+    autoRender.unmount();
+
+    useAppearanceStore.getState().set({ readingWidth: "comfortable" });
+    const manualRender = renderIssueDetail();
+    await waitFor(() => {
+      expect(screen.getByText("Implement authentication")).toBeInTheDocument();
+    });
+    const manualColumn = manualRender.container.querySelector(READING_COLUMN_SELECTOR);
+    for (const cls of ISSUE_READING_WIDTH_CLASS.comfortable.split(" ")) {
+      expect(manualColumn).toHaveClass(cls);
+    }
+    expect(manualColumn).not.toHaveClass("@min-[1600px]:max-w-[1600px]");
+    manualRender.unmount();
+
+    useAppearanceStore.getState().reset();
+    expect(useAppearanceStore.getState().readingWidth).toBe("auto");
+  });
+
+  it("uses the reading width on the loading skeleton too", () => {
+    useAppearanceStore.getState().set({ readingWidth: "full" });
+    mockApiObj.getIssue.mockReturnValue(new Promise(() => {}));
+    const { container } = renderIssueDetail();
+    const column = container.querySelector(READING_COLUMN_SELECTOR);
+    for (const cls of ISSUE_READING_WIDTH_CLASS.full.split(" ")) {
+      expect(column).toHaveClass(cls);
+    }
+    useAppearanceStore.getState().reset();
   });
 
   it("wires the description selection toolbar to annotation collection", async () => {

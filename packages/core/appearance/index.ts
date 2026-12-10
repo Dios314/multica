@@ -67,6 +67,13 @@ export type ContentLeading = (typeof CONTENT_LEADINGS)[number];
 export const DENSITIES = ["compact", "default", "comfortable"] as const;
 export type Density = (typeof DENSITIES)[number];
 
+/**
+ * Issue page reading width. "auto" follows the content panel: comfortable
+ * below 1600px, wide at or above it. The other values pin the column.
+ */
+export const READING_WIDTHS = ["auto", "comfortable", "wide", "full"] as const;
+export type ReadingWidth = (typeof READING_WIDTHS)[number];
+
 export interface AppearancePreferences {
   theme: string;
   /** Option values per theme id, so switching themes keeps each one's choices. */
@@ -80,6 +87,7 @@ export interface AppearancePreferences {
   contentLeading: ContentLeading;
   codeFont: CodeFont;
   density: Density;
+  readingWidth: ReadingWidth;
   reduceMotion: boolean;
   highContrast: boolean;
 }
@@ -96,6 +104,7 @@ export const DEFAULT_APPEARANCE: AppearancePreferences = {
   contentLeading: "default",
   codeFont: "geist",
   density: "default",
+  readingWidth: "auto",
   reduceMotion: false,
   highContrast: false,
 };
@@ -170,6 +179,7 @@ export function sanitizeAppearance(stored: unknown): AppearancePreferences {
     contentLeading: pick("contentLeading", oneOf(CONTENT_LEADINGS)),
     codeFont: pick("codeFont", oneOf(CODE_FONTS)),
     density: pick("density", oneOf(DENSITIES)),
+    readingWidth: pick("readingWidth", oneOf(READING_WIDTHS)),
     reduceMotion: pick("reduceMotion", (v): v is boolean => typeof v === "boolean"),
     highContrast: pick("highContrast", (v): v is boolean => typeof v === "boolean"),
   };
@@ -361,6 +371,7 @@ export function selectAppearance(state: AppearanceState): AppearancePreferences 
     contentLeading: state.contentLeading,
     codeFont: state.codeFont,
     density: state.density,
+    readingWidth: state.readingWidth,
     reduceMotion: state.reduceMotion,
     highContrast: state.highContrast,
   };

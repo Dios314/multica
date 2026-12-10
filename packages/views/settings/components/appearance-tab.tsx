@@ -52,6 +52,7 @@ import {
   DENSITIES,
   FOLLOW_UI,
   FONT_SIZES,
+  READING_WIDTHS,
   UI_FONTS,
   activeTheme,
   cjkFontStack,
@@ -1165,18 +1166,34 @@ function CjkFontSelect({
 
 function LayoutSection() {
   const { t } = useT("settings");
-  const { density, reduceMotion, highContrast, set } = useAppearanceStore(
+  const { density, readingWidth, reduceMotion, highContrast, set } = useAppearanceStore(
     useShallow((s) => ({
       density: s.density,
+      readingWidth: s.readingWidth,
       reduceMotion: s.reduceMotion,
       highContrast: s.highContrast,
       set: s.set,
     })),
   );
   const densityLabel = t(($) => $.appearance.density.title);
+  const readingWidthLabel = t(($) => $.appearance.reading_width.title);
   return (
     <SettingsSection title={t(($) => $.appearance.layout.title)} anchor="layout">
       <SettingsCard>
+        <SettingsRow
+          label={readingWidthLabel}
+          description={t(($) => $.appearance.reading_width.description)}
+          anchor="reading-width"
+        >
+          <div role="group" aria-label={readingWidthLabel}>
+            <SegmentedToggle
+              value={readingWidth}
+              onChange={(next) => set({ readingWidth: next })}
+              buttonClassName="px-3 py-1 text-label"
+              options={READING_WIDTHS.map((id) => [id, t(($) => $.appearance.reading_width[id])] as const)}
+            />
+          </div>
+        </SettingsRow>
         <SettingsRow
           label={densityLabel}
           description={t(($) => $.appearance.density.description)}
