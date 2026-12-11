@@ -672,6 +672,13 @@
     "filter_all": "Tout",
     "filter_comments": "Commentaires",
     "filter_activity": "Activité",
+    "sort_label": "Trier les commentaires",
+    "sort_newest": "Plus récents",
+    "sort_oldest": "Plus anciens",
+    "reporter_label": "Rapporteur",
+    "reporter_none": "Aucun rapporteur",
+    "reporter_named": "Rapporteur : {{name}}",
+    "reporter_hint": "Les commentaires d'agents autres que le rapporteur sont repliés par défaut.",
     "quiet_run_single": "s'est exécuté sans commenter",
     "quiet_runs_summary_one": "{{count}} exécution silencieuse",
     "quiet_runs_summary_other": "{{count}} exécutions silencieuses"

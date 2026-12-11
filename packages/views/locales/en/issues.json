@@ -672,6 +672,13 @@
     "filter_all": "All",
     "filter_comments": "Comments",
     "filter_activity": "Activity",
+    "sort_label": "Sort comments",
+    "sort_newest": "Newest",
+    "sort_oldest": "Oldest",
+    "reporter_label": "Reporter",
+    "reporter_none": "No reporter",
+    "reporter_named": "Reporter: {{name}}",
+    "reporter_hint": "Agent comments not written by the reporter start collapsed.",
     "quiet_run_single": "ran without commenting",
     "quiet_runs_summary_one": "{{count}} quiet run",
     "quiet_runs_summary_other": "{{count}} quiet runs"

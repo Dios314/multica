@@ -651,6 +651,13 @@
     "filter_all": "Todo",
     "filter_comments": "Comentarios",
     "filter_activity": "Actividad",
+    "sort_label": "Ordenar comentarios",
+    "sort_newest": "Más recientes",
+    "sort_oldest": "Más antiguos",
+    "reporter_label": "Informante",
+    "reporter_none": "Sin informante",
+    "reporter_named": "Informante: {{name}}",
+    "reporter_hint": "Los comentarios de agentes que no son el informante empiezan plegados.",
     "quiet_run_single": "se ejecutó sin comentar",
     "quiet_runs_summary_one": "{{count}} ejecución silenciosa",
     "quiet_runs_summary_other": "{{count}} ejecuciones silenciosas"

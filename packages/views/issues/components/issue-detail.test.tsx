@@ -10,7 +10,11 @@ import { ApiError } from "@multica/core/api/client";
 import { toast } from "sonner";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useCommentBodyFoldStore } from "@multica/core/issues/stores/comment-body-fold-store";
-import { useCommentCollapseStore, useCommentComposerStore } from "@multica/core/issues/stores";
+import {
+  useCommentCollapseStore,
+  useCommentComposerStore,
+  useCommentTimelineViewStore,
+} from "@multica/core/issues/stores";
 import {
   DEFAULT_SUB_ISSUE_ROW_PROPERTIES,
   useSubIssueDisplayStore,
@@ -430,26 +434,62 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ),
   selectRecentIssues: () => () => [],
   // Reactive in-memory stand-in: a quick-jump to a reply reopens a thread the
-  // reader collapsed, so the card has to re-render when `toggle` runs.
+  // reader collapsed, so the card has to re-render when `setOpen` runs.
   useCommentCollapseStore: (await vi.importActual<typeof import("zustand")>("zustand")).create<{
     collapsedByIssue: Record<string, string[]>;
+    expandedByIssue: Record<string, string[]>;
     isCollapsed: (issueId: string, commentId: string) => boolean;
+    isExpanded: (issueId: string, commentId: string) => boolean;
+    setOpen: (issueId: string, commentId: string, open: boolean) => void;
     toggle: (issueId: string, commentId: string) => void;
+    collapseAll: (issueId: string, commentIds: readonly string[]) => void;
+    expandAll: (issueId: string, commentIds?: readonly string[]) => void;
   }>()((set, get) => ({
     collapsedByIssue: {},
+    expandedByIssue: {},
     isCollapsed: (issueId, commentId) => get().collapsedByIssue[issueId]?.includes(commentId) ?? false,
-    toggle: (issueId, commentId) =>
+    isExpanded: (issueId, commentId) => get().expandedByIssue[issueId]?.includes(commentId) ?? false,
+    setOpen: (issueId, commentId, open) =>
       set((s) => {
-        const current = s.collapsedByIssue[issueId] ?? [];
+        const collapsed = s.collapsedByIssue[issueId] ?? [];
+        const expanded = s.expandedByIssue[issueId] ?? [];
         return {
           collapsedByIssue: {
             ...s.collapsedByIssue,
-            [issueId]: current.includes(commentId)
-              ? current.filter((c) => c !== commentId)
-              : [...current, commentId],
+            [issueId]: open ? collapsed.filter((c) => c !== commentId) : [...collapsed, commentId],
+          },
+          expandedByIssue: {
+            ...s.expandedByIssue,
+            [issueId]: open ? [...expanded, commentId] : expanded.filter((c) => c !== commentId),
           },
         };
       }),
+    toggle: (issueId, commentId) => get().setOpen(issueId, commentId, get().isCollapsed(issueId, commentId)),
+    collapseAll: (issueId, commentIds) =>
+      set((s) => ({
+        collapsedByIssue: { ...s.collapsedByIssue, [issueId]: [...commentIds] },
+        expandedByIssue: { ...s.expandedByIssue, [issueId]: [] },
+      })),
+    expandAll: (issueId, commentIds) =>
+      set((s) => ({
+        collapsedByIssue: { ...s.collapsedByIssue, [issueId]: [] },
+        expandedByIssue: { ...s.expandedByIssue, [issueId]: [...(commentIds ?? [])] },
+      })),
+  })),
+  // In-memory stand-in for the persisted view preferences: per-issue reporter
+  // and sort, read by issue-detail and written from the header controls.
+  useCommentTimelineViewStore: (await vi.importActual<typeof import("zustand")>("zustand")).create<{
+    reporterByIssue: Record<string, string>;
+    sortByIssue: Record<string, "newest" | "oldest">;
+    setReporter: (issueId: string, agentId: string | null) => void;
+    setSort: (issueId: string, sort: "newest" | "oldest") => void;
+  }>()((set) => ({
+    reporterByIssue: {},
+    sortByIssue: {},
+    setReporter: (issueId, agentId) =>
+      set((s) => ({ reporterByIssue: { ...s.reporterByIssue, [issueId]: agentId ?? "" } })),
+    setSort: (issueId, sort) =>
+      set((s) => ({ sortByIssue: { ...s.sortByIssue, [issueId]: sort } })),
   })),
   useCommentDraftStore: Object.assign(
     (selector?: any) => {
@@ -645,7 +685,15 @@ beforeEach(() => {
   // The resolved-expand store is module-global (not per-mount like the old
   // useState); reset so one test's expansions can't leak into the next.
   useResolvedExpandStore.setState({ expandedByIssue: {} });
-  useCommentCollapseStore.setState({ collapsedByIssue: {} });
+  useCommentCollapseStore.setState({ collapsedByIssue: {}, expandedByIssue: {} });
+  // The fixture issue is assigned to a human, so the reporter default is
+  // "none" and every agent root would start collapsed. Most cases here are
+  // about other behavior and read agent comments directly, so pin the fixture
+  // agent as reporter; the collapse/reporter cases override this themselves.
+  useCommentTimelineViewStore.setState({
+    reporterByIssue: { "issue-1": "agent-1" },
+    sortByIssue: {},
+  });
   useCommentBodyFoldStore.getState().reset();
   useCommentComposerStore.setState({ autoFoldLongComments: false });
 });
@@ -1036,7 +1084,9 @@ describe("IssueDetail (shared)", () => {
     configureShortcutPlatform("linux");
     try {
       renderIssueDetail();
-      await screen.findByText("Historical comment 0");
+      // Newest-first: the top of the list is the latest comment, and the
+      // needle comment (index 30 of 40) sits nine rows down.
+      await screen.findByText("Historical comment 39");
 
       fireEvent.keyDown(document, { key: "f", code: "KeyF", ctrlKey: true });
       fireEvent.change(await screen.findByRole("textbox", { name: "Find in issue..." }), { target: { value: "needle" } });
@@ -1044,7 +1094,7 @@ describe("IssueDetail (shared)", () => {
       // Counted from the comment's Markdown while it is not mounted.
       await waitFor(() => expect(screen.getByRole("search")).toHaveTextContent("1/1"));
       // Landing on it mounts that comment, not the history before it.
-      await waitFor(() => expect(scrollIntoViewIndexSpy).toHaveBeenCalledWith(expect.objectContaining({ index: 30 })));
+      await waitFor(() => expect(scrollIntoViewIndexSpy).toHaveBeenCalledWith(expect.objectContaining({ index: 9 })));
       await waitFor(() => expect(document.getElementById("comment-history-30")).not.toBeNull());
       expect(document.querySelectorAll('[id^="comment-history-"]').length).toBeLessThanOrEqual(8);
       expect(screen.getByTestId("virtuoso-mock")).toBeInTheDocument();
@@ -1878,8 +1928,10 @@ describe("IssueDetail (shared)", () => {
     await waitFor(() => {
       expect(scrollToIndexSpy).toHaveBeenCalledTimes(2);
     });
-    expect(scrollToIndexSpy).toHaveBeenNthCalledWith(1, { index: 2, align: "end", offset: 0 });
-    expect(scrollToIndexSpy).toHaveBeenNthCalledWith(2, { index: 2, align: "end", offset: 0 });
+    // Newest-first puts the posted root at the top of the list; the repeat
+    // call realigns it after Virtuoso measures the row's real height.
+    expect(scrollToIndexSpy).toHaveBeenNthCalledWith(1, { index: 0, align: "start" });
+    expect(scrollToIndexSpy).toHaveBeenNthCalledWith(2, { index: 0, align: "start" });
     expect(scrollIntoViewSpy).not.toHaveBeenCalled();
   });
 
@@ -2520,6 +2572,179 @@ describe("IssueDetail (shared)", () => {
     });
 
     expect(screen.getByText("I can help with this")).toBeInTheDocument();
+  });
+
+  describe("comment reporter, collapse and sort", () => {
+    function comment(
+      id: string,
+      overrides: Partial<TimelineEntry> = {},
+    ): TimelineEntry {
+      return {
+        type: "comment",
+        id,
+        actor_type: "agent",
+        actor_id: "agent-1",
+        content: id,
+        parent_id: null,
+        created_at: "2026-01-17T00:00:00Z",
+        updated_at: "2026-01-17T00:00:00Z",
+        comment_type: "comment",
+        ...overrides,
+      };
+    }
+
+    const humanRoot = (createdAt = "2026-01-16T00:00:00Z") =>
+      comment("human-root", {
+        actor_type: "member",
+        actor_id: "user-1",
+        content: "Human opening note",
+        created_at: createdAt,
+        updated_at: createdAt,
+      });
+    const agentRoot = (createdAt = "2026-01-17T00:00:00Z") =>
+      comment("agent-root", {
+        content: "Agent progress report",
+        created_at: createdAt,
+        updated_at: createdAt,
+      });
+
+    const card = (container: HTMLElement, authorType: "agent" | "member") =>
+      container.querySelector<HTMLElement>(
+        `[data-mc="comment"][data-author-type="${authorType}"]`,
+      )!;
+
+    const rootOrder = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll('[data-mc="comment"]')).map((el) =>
+        el.querySelector('[data-comment-content="human-root"]')
+          ? "human-root"
+          : el.querySelector('[data-comment-content="agent-root"]')
+            ? "agent-root"
+            : "collapsed",
+      );
+
+    it("collapses non-reporter agent threads by default and expands them on click", async () => {
+      useCommentTimelineViewStore.setState({
+        reporterByIssue: { "issue-1": "" },
+        sortByIssue: {},
+      });
+      mockApiObj.listTimeline.mockResolvedValue([humanRoot(), agentRoot()]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+
+      expect(
+        card(container, "member").querySelector('[data-comment-content="human-root"]'),
+      ).toBeTruthy();
+      const agent = card(container, "agent");
+      expect(agent.querySelector('[data-comment-content="agent-root"]')).toBeNull();
+      // The collapsed header still identifies the author and offers the text.
+      expect(within(agent).getByText("Claude Agent")).toBeInTheDocument();
+      expect(within(agent).getByText("Agent progress report")).toBeInTheDocument();
+
+      fireEvent.click(within(agent).getByRole("button", { name: "Expand thread" }));
+      expect(agent.querySelector('[data-comment-content="agent-root"]')).toBeTruthy();
+      expect(useCommentCollapseStore.getState().isExpanded("issue-1", "agent-root")).toBe(true);
+
+      fireEvent.click(within(agent).getByRole("button", { name: "Collapse thread" }));
+      expect(agent.querySelector('[data-comment-content="agent-root"]')).toBeNull();
+    });
+
+    it("lets the reader pick a reporter, opening that agent's threads", async () => {
+      useCommentTimelineViewStore.setState({ reporterByIssue: {}, sortByIssue: {} });
+      mockApiObj.listTimeline.mockResolvedValue([humanRoot(), agentRoot()]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+      expect(
+        card(container, "agent").querySelector('[data-comment-content="agent-root"]'),
+      ).toBeNull();
+
+      fireEvent.click(container.querySelector("[data-timeline-reporter]")!);
+      const picker = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>(
+          '[data-testid="timeline-reporter-popover"]',
+        );
+        if (!el) throw new Error("reporter picker did not open");
+        return el;
+      });
+      fireEvent.click(within(picker).getByRole("button", { name: "Claude Agent" }));
+
+      await waitFor(() =>
+        expect(
+          card(container, "agent").querySelector('[data-comment-content="agent-root"]'),
+        ).toBeTruthy(),
+      );
+      expect(
+        useCommentTimelineViewStore.getState().reporterByIssue["issue-1"],
+      ).toBe("agent-1");
+    });
+
+    it("sorts newest first by default and flips to oldest without refetching", async () => {
+      // Pin the reporter so both threads start open; the sort assertion needs
+      // both bodies in the DOM.
+      mockApiObj.listTimeline.mockResolvedValue([humanRoot(), agentRoot()]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+      await waitFor(() => expect(rootOrder(container)).toEqual(["agent-root", "human-root"]));
+      expect(mockApiObj.listTimeline).toHaveBeenCalledTimes(1);
+
+      const sortControl = container.querySelector("[data-timeline-sort]") as HTMLElement;
+      fireEvent.click(within(sortControl).getByRole("button", { name: "Oldest" }));
+
+      await waitFor(() => expect(rootOrder(container)).toEqual(["human-root", "agent-root"]));
+      // Sorting is a client render transform over one full timeline response;
+      // it must not re-fetch or lose rows.
+      expect(mockApiObj.listTimeline).toHaveBeenCalledTimes(1);
+      expect(useCommentTimelineViewStore.getState().sortByIssue["issue-1"]).toBe("oldest");
+      expect(within(sortControl).getByRole("button", { name: "Oldest" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+    });
+
+    it("keeps replies inside their collapsed root across expansion and sorting", async () => {
+      useCommentTimelineViewStore.setState({
+        reporterByIssue: { "issue-1": "" },
+        sortByIssue: {},
+      });
+      mockApiObj.listTimeline.mockResolvedValue([
+        agentRoot("2026-01-17T00:00:00Z"),
+        comment("agent-reply", {
+          parent_id: "agent-root",
+          content: "Agent reply body",
+          created_at: "2026-01-18T00:00:00Z",
+          updated_at: "2026-01-18T00:00:00Z",
+        }),
+        humanRoot("2026-01-19T00:00:00Z"),
+      ]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+
+      const agent = () => card(container, "agent");
+      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeNull();
+      expect(within(agent()).getByText("1 reply")).toBeInTheDocument();
+
+      fireEvent.click(within(agent()).getByRole("button", { name: "Expand thread" }));
+      expect(
+        agent().querySelector('[data-mc="comment-reply"] [data-comment-content="agent-reply"]'),
+      ).toBeTruthy();
+
+      await waitFor(() => expect(rootOrder(container)).toEqual(["human-root", "agent-root"]));
+      const sortControl = container.querySelector("[data-timeline-sort]") as HTMLElement;
+      fireEvent.click(within(sortControl).getByRole("button", { name: "Oldest" }));
+
+      // The sort remounts the virtualized list; the explicit expand survives
+      // the remount, and the reply stays inside its root's card.
+      await waitFor(() => expect(rootOrder(container)).toEqual(["agent-root", "human-root"]));
+      expect(
+        agent().querySelector('[data-mc="comment-reply"] [data-comment-content="agent-reply"]'),
+      ).toBeTruthy();
+      expect(
+        card(container, "member").querySelector('[data-comment-content="agent-reply"]'),
+      ).toBeNull();
+    });
   });
 
   // Comment cards are memoized so page state that has nothing to do with the
@@ -3270,7 +3495,9 @@ describe("IssueDetail (shared)", () => {
       expect(screen.queryByTestId("virtuoso-mock")).not.toBeNull();
       expect(document.querySelectorAll('[id^="comment-history-"]').length).toBeLessThanOrEqual(8);
       expect(document.getElementById("comment-history-0")).toBeNull();
-      expect(scrollIntoViewIndexSpy).toHaveBeenCalledWith(expect.objectContaining({ index: 115 }));
+      // Newest-first: history-115 is the 116th-oldest of 120 rows, four rows
+      // down from the top.
+      expect(scrollIntoViewIndexSpy).toHaveBeenCalledWith(expect.objectContaining({ index: 4 }));
     });
 
     it("waits for run grouping before consuming the comment landing", async () => {
@@ -4801,7 +5028,11 @@ describe("IssueDetail (shared)", () => {
     async function openSubscriberPicker() {
       const heading = await screen.findByText("Activity");
       const header = heading.parentElement?.parentElement;
-      const trigger = header?.querySelector('[data-trigger="popover"]');
+      // The timeline's reporter control is also a popover in this header; the
+      // subscriber picker is the other one.
+      const trigger = header?.querySelector(
+        '[data-trigger="popover"]:not([data-timeline-reporter])',
+      );
       if (!trigger) throw new Error("subscriber picker trigger not found");
       fireEvent.click(trigger);
       return waitFor(() => {
@@ -4890,11 +5121,18 @@ describe("IssueDetail (shared)", () => {
     expect(await screen.findByText("Subscribe")).toBeTruthy();
     const header = (await screen.findByText("Activity")).parentElement?.parentElement;
     await waitFor(() => expect(header?.querySelector('[data-slot="avatar-group"]')).not.toBeNull());
-    expect(header?.querySelector('[data-trigger="popover"]')).toBeNull();
+    // The reporter control is a client-side reading preference, not a
+    // subscriber action, so it may stay; the subscriber picker must not.
+    expect(
+      header?.querySelector('[data-trigger="popover"]:not([data-timeline-reporter])'),
+    ).toBeNull();
     document.body.innerHTML = "";
   });
 
   it("keeps the initial assignment block before a later mention and its run (MUL-7632)", async () => {
+    // Composing the timeline is independent of sort; assert it in the
+    // chronological order it was written for.
+    useCommentTimelineViewStore.setState({ sortByIssue: { "issue-1": "oldest" } });
     const assignment: AgentTask = {
       id: "initial-assignment", agent_id: "agent-1", runtime_id: "rt-1", issue_id: "issue-1",
       kind: "direct", status: "running", priority: 0,
@@ -4940,6 +5178,9 @@ describe("IssueDetail (shared)", () => {
   // card showed the reply time, pushing it above every comment written while
   // the run worked. Ordering matrix lives in comment-runs.test.ts.
   it("renders an assignment run's reply after the comments it followed", async () => {
+    // This asserts where a run slot sits among comments over time, so read it
+    // chronologically.
+    useCommentTimelineViewStore.setState({ sortByIssue: { "issue-1": "oldest" } });
     mockApiObj.listTimeline.mockResolvedValue([
       {
         type: "comment", id: "midway", actor_type: "member", actor_id: "user-1",
@@ -5203,7 +5444,8 @@ describe("IssueDetail (shared)", () => {
     fireEvent.click(within(pinned).getByRole("button", { name: /Pinned decision summary/ }));
 
     await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
-    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
+    // Newest-first puts the later comment above the creation activity.
+    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 0, align: "start", offset: -16 }));
     await waitFor(() => expect(container.querySelector("#comment-c-pinned")).not.toBeNull());
   });
 
@@ -5233,7 +5475,8 @@ describe("IssueDetail (shared)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Go to run/ }));
 
     await waitFor(() => expect(screen.getByRole("tab", { name: /^All$/i })).toHaveAttribute("aria-selected", "true"));
-    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 1, align: "start", offset: -16 }));
+    // Newest-first puts the run above the older creation activity.
+    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenLastCalledWith({ index: 0, align: "start", offset: -16 }));
     await waitFor(() => expect(container.querySelector(`[data-run-slot-id="${activeTask.id}"]`)).not.toBeNull());
   });
 

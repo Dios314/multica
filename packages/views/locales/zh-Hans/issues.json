@@ -658,6 +658,13 @@
     "filter_all": "全部",
     "filter_comments": "仅评论",
     "filter_activity": "系统动态",
+    "sort_label": "评论排序",
+    "sort_newest": "最新在前",
+    "sort_oldest": "最早在前",
+    "reporter_label": "汇报者",
+    "reporter_none": "不设汇报者",
+    "reporter_named": "汇报者：{{name}}",
+    "reporter_hint": "非汇报者的智能体评论默认折叠。",
     "quiet_run_single": "完成了静默运行（无评论）",
     "quiet_runs_summary_other": "含 {{count}} 次静默运行"
   },

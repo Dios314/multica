@@ -21,7 +21,9 @@ import { IssueRelationsSection } from "./issue-blockers";
 import { IssueDuplicateBanner, isDuplicateIssue } from "./issue-duplicates";
 import {
   AlertTriangle,
+  Bot,
   CalendarClock,
+  Check,
   FolderKanban,
   CalendarDays,
   ChevronDown,
@@ -36,6 +38,7 @@ import {
   SlidersHorizontal,
   Tag,
   Unlink,
+  UserRound,
   Users,
   ArrowUpRight,
 } from "@multica/ui/icons";
@@ -179,11 +182,13 @@ import { projectDetailOptions } from "@multica/core/projects/queries";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { issueLabelsOptions } from "@multica/core/labels";
 import { propertyListOptions } from "@multica/core/properties";
-import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
+import { memberListOptions, agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import {
   selectExpandedResolved,
   useCommentCollapseStore,
   useCommentComposerStore,
+  useCommentTimelineViewStore,
+  type CommentTimelineSort,
   useRecentIssuesStore,
   useResolvedExpandStore,
   useSubIssuesCollapseStore,
@@ -474,6 +479,7 @@ function shallowEqualEntries(a: TimelineEntry[], b: TimelineEntry[]): boolean {
 }
 
 const EMPTY_COLLAPSED_IDS: string[] = [];
+const EMPTY_EXPANDED_IDS: string[] = [];
 
 // Flat per-item shape consumed by <Virtuoso>. Virtuoso needs a flat array
 // where each entry is one rendered row; we keep the grouping logic from
@@ -561,6 +567,14 @@ function TimelineSkeleton({ count = 2 }: { count?: number } = {}) {
 
 /** Rows Virtuoso keeps mounted beyond the viewport, in px each way. */
 const TIMELINE_OVERSCAN = { top: 800, bottom: 800 };
+/**
+ * Newest-first inserts new rows at the top of the data array. Virtuoso's
+ * prepend contract anchors the viewport when `firstItemIndex` decreases by the
+ * number of prepended rows, which counting down from a large base expresses;
+ * the value must never rise within one instance, so sort/filter changes
+ * remount the list (see the Virtuoso key) instead.
+ */
+const NEWEST_FIRST_ITEM_INDEX_BASE = 1_000_000;
 /** Upper bound on a deep link holding the overscan back (see landingOverscanStep). */
 const LANDING_OVERSCAN_HOLD_MAX_MS = 3000;
 /** Upper bound on a deep link holding the sidebar, composer and thread rail back. */
@@ -1268,6 +1282,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const wsId = useWorkspaceId();
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  // Only the assigned squad's leader can be a reporter candidate; the query
+  // is cached workspace-wide and already primed by the presence prefetch.
+  const { data: squads = [] } = useQuery(squadListOptions(wsId));
   // A guest (MUL-9420) reads and comments; it edits nothing and sees no runs.
   const guest = useIsGuest(wsId);
   // Workspace owners and admins moderate any comment authored by anyone
@@ -1718,6 +1735,78 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     previousCommentRuns.current = next.runs;
     return next;
   }, [commentTasks, timeline]);
+  // Per-issue comment view preferences. Sort defaults to newest first; the
+  // reporter defaults to the agent responsible for the issue (assignee agent
+  // or the assigned squad's leader) and can be overridden or cleared. An
+  // absent reporter preference means "follow the assignee"; "" means the
+  // reader explicitly chose no reporter, so every agent comment collapses.
+  const reporterPreference = useCommentTimelineViewStore((s) => s.reporterByIssue[id]);
+  const sortPreference = useCommentTimelineViewStore((s) => s.sortByIssue[id]);
+  const setReporterPreference = useCommentTimelineViewStore((s) => s.setReporter);
+  const setSortPreference = useCommentTimelineViewStore((s) => s.setSort);
+  const commentSort = sortPreference ?? "newest";
+  const defaultReporterId = useMemo(() => {
+    if (!issue) return null;
+    if (issue.assignee_type === "agent" && issue.assignee_id) return issue.assignee_id;
+    if (issue.assignee_type === "squad" && issue.assignee_id) {
+      return squads.find((squad) => squad.id === issue.assignee_id)?.leader_id ?? null;
+    }
+    return null;
+  }, [issue, squads]);
+  const reporterId = reporterPreference === undefined
+    ? defaultReporterId
+    : reporterPreference || null;
+  // Every agent that took part in the discussion, plus whoever is responsible
+  // for the issue. Only existing agents are offered: the reporter is a display
+  // preference, not a new assignment.
+  const reporterCandidates = useMemo(() => {
+    const byId = new Map<string, string>();
+    const add = (agentId: string | null | undefined) => {
+      if (!agentId || byId.has(agentId)) return;
+      const known = agents.find((agent) => agent.id === agentId);
+      byId.set(agentId, known?.name ?? getActorName("agent", agentId));
+    };
+    add(reporterId);
+    add(defaultReporterId);
+    if (issue?.assignee_type === "agent") add(issue.assignee_id);
+    if (issue?.assignee_type === "squad" && issue.assignee_id) {
+      add(squads.find((squad) => squad.id === issue.assignee_id)?.leader_id);
+    }
+    for (const entry of displayTimeline) {
+      if (entry.type === "comment" && entry.actor_type === "agent") add(entry.actor_id);
+    }
+    return [...byId].map(([agentId, name]) => ({ id: agentId, name }));
+  }, [reporterId, defaultReporterId, issue, squads, agents, displayTimeline, getActorName]);
+  const reporterName = reporterId
+    ? reporterCandidates.find((candidate) => candidate.id === reporterId)?.name ??
+      getActorName("agent", reporterId)
+    : null;
+  const [reporterPickerOpen, setReporterPickerOpen] = useState(false);
+  const handleCommentSortChange = useCallback(
+    (next: CommentTimelineSort) => {
+      if (next === commentSort) return;
+      // A sort change remounts the list (its firstItemIndex base must not rise
+      // within an instance), so any landing in flight is no longer valid.
+      cancelActiveLandingRef.current?.();
+      setSortPreference(id, next);
+    },
+    [commentSort, id, setSortPreference],
+  );
+  // Non-reporter agent root threads start collapsed. Pinned and resolved
+  // threads keep their existing presentation: pinned because the reader asked
+  // for them to stay visible, resolved because they already fold to a bar.
+  // Replies are never folded here; they move with their root thread.
+  const defaultCollapsedThreadIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of displayTimeline) {
+      if (entry.type !== "comment" || entry.parent_id) continue;
+      if (entry.actor_type !== "agent") continue;
+      if (reporterId && entry.actor_id === reporterId) continue;
+      if (entry.pinned_at || entry.resolved_at || isDeletedComment(entry)) continue;
+      ids.add(entry.id);
+    }
+    return ids;
+  }, [displayTimeline, reporterId]);
   // Scope entering run IDs per thread and reuse unchanged Sets so a new run in
   // one thread never busts React.memo on sibling CommentCards.
   const prevThreadEnteringRef = useRef(new Map<string, ReadonlySet<string>>());
@@ -1897,14 +1986,25 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     return buildActivityOnlyStream(events);
   }, [allItems]);
   const items = useMemo<TimelineItem[]>(() => {
-    if (effectiveTimelineFilter === "all") return allItems;
-    if (effectiveTimelineFilter === "comments") {
-      return allItems.filter((item) => item.kind !== "activity-group");
+    let ordered: TimelineItem[];
+    if (effectiveTimelineFilter === "all") {
+      ordered = allItems;
+    } else if (effectiveTimelineFilter === "comments") {
+      ordered = allItems.filter((item) => item.kind !== "activity-group");
+    } else {
+      ordered = activityStreamRows.length > 0
+        ? [{ kind: "activity-stream", id: "activity-stream", rows: activityStreamRows }]
+        : [];
     }
-    return activityStreamRows.length > 0
-      ? [{ kind: "activity-stream", id: "activity-stream", rows: activityStreamRows }]
-      : [];
-  }, [allItems, effectiveTimelineFilter, activityStreamRows]);
+    // Newest first reverses whole top-level rows only. A thread keeps its
+    // replies in chronological order inside its root card, so sorting never
+    // splits a conversation; the Activity-only stream is already chronological
+    // and stays that way.
+    if (commentSort === "newest" && effectiveTimelineFilter !== "activity") {
+      return [...ordered].reverse();
+    }
+    return ordered;
+  }, [allItems, effectiveTimelineFilter, activityStreamRows, commentSort]);
 
   // In-page find (Cmd/Ctrl+F). The timeline stays virtualized while the bar is
   // open: comments are counted from their Markdown, and stepping to one that
@@ -1913,11 +2013,23 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const virtualTimelineRef = useRef<HTMLDivElement>(null);
   const collapsedThreadIds = useCommentCollapseStore((s) => s.collapsedByIssue[id] ?? EMPTY_COLLAPSED_IDS);
+  const explicitlyExpandedThreadIds = useCommentCollapseStore((s) => s.expandedByIssue[id] ?? EMPTY_EXPANDED_IDS);
+  // The set every height estimate and find walk must see: user-collapsed
+  // threads plus the reporter preference's default, minus threads the reader
+  // has explicitly opened.
+  const effectiveCollapsedThreadIds = useMemo<ReadonlySet<string>>(() => {
+    const explicit = new Set(explicitlyExpandedThreadIds);
+    const set = new Set(collapsedThreadIds);
+    for (const rootId of defaultCollapsedThreadIds) {
+      if (!explicit.has(rootId)) set.add(rootId);
+    }
+    return set;
+  }, [collapsedThreadIds, explicitlyExpandedThreadIds, defaultCollapsedThreadIds]);
   const findUnits = useMemo(() => {
     let built: TimelineFindUnit[] | null = null;
-    const folds = { expandedResolved, collapsed: new Set(collapsedThreadIds) };
+    const folds = { expandedResolved, collapsed: effectiveCollapsedThreadIds };
     return () => (built ??= buildTimelineFindUnits(items, timelineView.threadReplies, commentRuns, folds));
-  }, [items, timelineView.threadReplies, commentRuns, expandedResolved, collapsedThreadIds]);
+  }, [items, timelineView.threadReplies, commentRuns, expandedResolved, effectiveCollapsedThreadIds]);
   const [findReveal, setFindReveal] = useState<{ unit: TimelineFindUnit; done: () => void } | null>(null);
   const revealFindUnit = useCallback((unit: TimelineFindUnit, done: () => void) => {
     const request = { unit, done };
@@ -2085,7 +2197,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       items,
       timelineView.threadReplies,
       commentRuns,
-      { expandedResolved, collapsed: new Set(collapsedThreadIds) },
+      { expandedResolved, collapsed: effectiveCollapsedThreadIds },
       {
         charsPerLine: timelineCharsPerLine(scrollContainerWidth),
         activityLines: (itemId) => {
@@ -2110,7 +2222,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       },
     );
   }, [timelineMeasured, scrollContainerWidth, items, timelineView.threadReplies, commentRuns, expandedResolved,
-    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, activityStreamRows, showOlderActivityStream]);
+    effectiveCollapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, activityStreamRows, showOlderActivityStream]);
   // Whether Virtuoso can place a row by index. Without estimates it needs one
   // measured row first: the timeline is scrolled into view to get it. With
   // estimates it already can, and that detour would mount the top of the
@@ -2132,7 +2244,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // a screen away.
   const jumpToLatest = useJumpToLatest(scrollContainerEl, {
     nearTopOnly: isMobile,
-    tailPending: timelineTail.issueId === id && timelineTail.pending,
+    // The unrendered tail is the oldest row at the far end; with the newest
+    // entry at the top, only the bottom anchor can be caught short by it.
+    tailPending:
+      commentSort === "oldest" && timelineTail.issueId === id && timelineTail.pending,
+    anchor: commentSort === "newest" ? "top" : "bottom",
   });
   // Keyed to `away`, not `visible`: mobile hides the button past the top of
   // the page, but the reader has not reached the new comments there.
@@ -2209,6 +2325,12 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     let cancelled = false;
     const scrollEnd = () => {
       if (cancelled) return;
+      if (commentSort === "newest") {
+        // Newest-first puts the posted comment at the top of the list; the
+        // composer-clearance offset only applies to bottom alignment.
+        virtuosoRef.current?.scrollToIndex({ index, align: "start" });
+        return;
+      }
       const composer = composerRef.current;
       // The Inbox's group floats above the composer and covers the row too.
       const group = composer?.parentElement?.querySelector("[data-inbox-bar]");
@@ -2239,7 +2361,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       if (timer !== undefined) window.clearTimeout(timer);
       for (const type of userEvents) container?.removeEventListener(type, stopOnUserInput);
     };
-  }, [pendingPostedCommentId, items, replyToRoot]);
+  }, [pendingPostedCommentId, items, replyToRoot, commentSort]);
   const jumpFlashTimerRef = useRef<number | null>(null);
   useEffect(
     () => () => {
@@ -2294,7 +2416,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const root = rootItem && "entry" in rootItem ? rootItem.entry : undefined;
       if (!rootId || !root) return;
       const collapse = useCommentCollapseStore.getState();
-      if (collapse.isCollapsed(id, rootId)) collapse.toggle(id, rootId);
+      collapse.setOpen(id, rootId, true);
       if (!expandedResolved.has(rootId)) {
         const resolution = deriveThreadResolution(root, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES);
         if (resolution.kind === "root" || (resolution.kind === "reply" && resolution.resolutionId !== replyId)) {
@@ -2373,7 +2495,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           toggleResolvedExpand(commentId, true);
         }
         const collapse = useCommentCollapseStore.getState();
-        if (collapse.isCollapsed(id, commentId)) collapse.toggle(id, commentId);
+        collapse.setOpen(id, commentId, true);
       }
       if (effectiveTimelineFilter === "activity") {
         setTimelineFilter("all");
@@ -2461,7 +2583,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const headsThread = run.hasReply && run.commentId === rootItem.id;
       if (root && !headsThread) {
         const collapse = useCommentCollapseStore.getState();
-        if (collapse.isCollapsed(id, root.id)) collapse.toggle(id, root.id);
+        collapse.setOpen(id, root.id, true);
       }
       if (
         root && !expandedResolved.has(root.id) &&
@@ -2757,8 +2879,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const targetId = highlightTargetId ?? highlightCommentId;
     const rootId = highlightRootId ?? targetId;
     const collapse = useCommentCollapseStore.getState();
-    if (collapse.isCollapsed(id, rootId)) collapse.toggle(id, rootId);
     if (rootId) {
+      collapse.setOpen(id, rootId, true);
       // Root resolved → the whole thread is a folded bar.
       const rootItem = items[targetIdx];
       if (rootItem?.kind === "resolved-bar" || (rootItem?.kind === "run" && rootItem.entry?.resolved_at && !expandedResolved.has(rootId))) {
@@ -3725,6 +3847,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           highlightedId={highlightedId}
           commentProps={reply ? {
             issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: runReplies,
+            defaultCollapsed: defaultCollapsedThreadIds.has(reply.id),
             currentUserId: user?.id, canModerate: canModerateComments, onReply: submitReply,
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
@@ -3764,6 +3887,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             enteringRunIds={enteringRunIdsByThread.get(item.id)}
             entry={item.entry}
             replies={cardReplies}
+            defaultCollapsed={defaultCollapsedThreadIds.has(item.id)}
             currentUserId={user?.id}
             canModerate={canModerateComments}
             onReply={submitReply}
@@ -3883,6 +4007,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       onClick={onJumpToLatest}
       label={jumpToLatestLabel}
       count={newComments.ids.length}
+      direction={commentSort === "newest" ? "up" : "down"}
     />
   ) : null;
 
@@ -4532,6 +4657,110 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     })}
                   </div>
                 )}
+                {discussionCount > 1 && (
+                  <div
+                    role="group"
+                    aria-label={t(($) => $.timeline.sort_label)}
+                    data-timeline-sort
+                    className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+                  >
+                    {(
+                      [
+                        { value: "newest" as const, label: t(($) => $.timeline.sort_newest) },
+                        { value: "oldest" as const, label: t(($) => $.timeline.sort_oldest) },
+                      ] as const
+                    ).map((option) => {
+                      const active = commentSort === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleCommentSortChange(option.value)}
+                          className={cn(
+                            "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            active
+                              ? "bg-surface text-foreground shadow-surface"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {reporterCandidates.length > 0 && (
+                  <Popover open={reporterPickerOpen} onOpenChange={setReporterPickerOpen}>
+                    <PopoverTrigger
+                      aria-label={
+                        reporterName
+                          ? t(($) => $.timeline.reporter_named, { name: reporterName })
+                          : t(($) => $.timeline.reporter_none)
+                      }
+                      data-timeline-reporter
+                      className="inline-flex max-w-56 items-center gap-1.5 rounded-md px-2 py-1 text-caption font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+                    >
+                      <Bot className="size-3.5 shrink-0" />
+                      <span className="truncate">
+                        {reporterName
+                          ? t(($) => $.timeline.reporter_named, { name: reporterName })
+                          : t(($) => $.timeline.reporter_none)}
+                      </span>
+                      <ChevronDown className="size-3 shrink-0 opacity-70" />
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="start"
+                      data-testid="timeline-reporter-popover"
+                      className="w-64 p-1"
+                    >
+                      <p className="px-2 pb-1 pt-1.5 text-micro font-medium uppercase tracking-wide text-muted-foreground">
+                        {t(($) => $.timeline.reporter_label)}
+                      </p>
+                      {reporterCandidates.map((candidate) => (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          onClick={() => {
+                            setReporterPreference(id, candidate.id);
+                            setReporterPickerOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-caption text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                        >
+                          <Check
+                            className={cn(
+                              "size-3.5 shrink-0",
+                              reporterId === candidate.id ? "opacity-100" : "opacity-0",
+                            )}
+                          />
+                          <Bot className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate">{candidate.name}</span>
+                        </button>
+                      ))}
+                      <div className="my-1 h-px bg-border" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReporterPreference(id, null);
+                          setReporterPickerOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-caption text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                      >
+                        <Check
+                          className={cn(
+                            "size-3.5 shrink-0",
+                            reporterId === null ? "opacity-100" : "opacity-0",
+                          )}
+                        />
+                        <UserRound className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{t(($) => $.timeline.reporter_none)}</span>
+                      </button>
+                      <p className="px-2 pb-1 pt-1.5 text-micro leading-snug text-muted-foreground">
+                        {t(($) => $.timeline.reporter_hint)}
+                      </p>
+                    </PopoverContent>
+                  </Popover>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 {/* A delegated subscription is one the user never opted into
@@ -4715,10 +4944,15 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 <ImageThumbnailsProvider enabled={commentImageLayout === "thumbnails"}>
                   <div ref={virtualTimelineRef} className="mt-4">
                     <Virtuoso
-                      key={`${wsId}:${id}`}
+                      key={`${wsId}:${id}:${effectiveTimelineFilter}:${commentSort}`}
                       ref={virtuosoRef}
                       customScrollParent={scrollContainerEl}
                       data={items}
+                      firstItemIndex={
+                        commentSort === "newest" && effectiveTimelineFilter !== "activity"
+                          ? NEWEST_FIRST_ITEM_INDEX_BASE - items.length
+                          : 0
+                      }
                       heightEstimates={timelineHeightEstimates}
                       increaseViewportBy={timelineOverscan}
                       totalListHeightChanged={handleTimelineHeightChange}

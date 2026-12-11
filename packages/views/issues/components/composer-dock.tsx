@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { ArrowDown } from "@multica/ui/icons";
+import { ArrowDown, ArrowUp } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -52,11 +52,14 @@ export function JumpToLatestButton({
   onClick,
   label,
   count = 0,
+  direction = "down",
 }: {
   onClick: () => void;
   label: string;
   /** Comments that arrived while the reader was away; `label` counts them too. */
   count?: number;
+  /** Which way the newest entry lies: down for oldest-first, up for newest-first. */
+  direction?: "up" | "down";
 }) {
   const reduceMotion = useReducedMotion();
   return (
@@ -90,7 +93,7 @@ export function JumpToLatestButton({
           // eslint-disable-next-line no-restricted-syntax -- jump to latest, round beside the chat launcher's column
           className="relative size-10 rounded-full bg-background shadow-floating dark:bg-background dark:hover:bg-muted"
         >
-          <ArrowDown />
+          {direction === "up" ? <ArrowUp /> : <ArrowDown />}
           {count > 0 && (
             <span
               aria-hidden

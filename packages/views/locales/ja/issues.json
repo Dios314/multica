@@ -658,6 +658,13 @@
     "filter_all": "すべて",
     "filter_comments": "コメント",
     "filter_activity": "アクティビティ",
+    "sort_label": "コメントの並び順",
+    "sort_newest": "新しい順",
+    "sort_oldest": "古い順",
+    "reporter_label": "報告者",
+    "reporter_none": "報告者なし",
+    "reporter_named": "報告者：{{name}}",
+    "reporter_hint": "報告者以外のエージェントのコメントは既定で折りたたまれます。",
     "quiet_run_single": "コメントなしで実行しました",
     "quiet_runs_summary_other": "コメントなし実行 {{count}} 件"
   },

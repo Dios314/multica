@@ -658,6 +658,13 @@
     "filter_all": "全部",
     "filter_comments": "僅留言",
     "filter_activity": "系統動態",
+    "sort_label": "留言排序",
+    "sort_newest": "最新在前",
+    "sort_oldest": "最早在前",
+    "reporter_label": "匯報者",
+    "reporter_none": "不設匯報者",
+    "reporter_named": "匯報者：{{name}}",
+    "reporter_hint": "非匯報者的智慧體留言預設收合。",
     "quiet_run_single": "完成了靜默執行（無留言）",
     "quiet_runs_summary_other": "含 {{count}} 次靜默執行"
   },

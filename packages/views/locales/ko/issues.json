@@ -658,6 +658,13 @@
     "filter_all": "전체",
     "filter_comments": "댓글",
     "filter_activity": "활동",
+    "sort_label": "댓글 정렬",
+    "sort_newest": "최신순",
+    "sort_oldest": "오래된순",
+    "reporter_label": "보고자",
+    "reporter_none": "보고자 없음",
+    "reporter_named": "보고자: {{name}}",
+    "reporter_hint": "보고자가 아닌 에이전트의 댓글은 기본적으로 접혀 있습니다.",
     "quiet_run_single": "댓글 없이 실행을 마쳤습니다",
     "quiet_runs_summary_other": "무응답 실행 {{count}}회"
   },

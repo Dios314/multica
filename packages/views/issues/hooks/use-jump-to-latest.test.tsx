@@ -35,13 +35,15 @@ function Harness({
   metrics,
   nearTopOnly = false,
   tailPending = false,
+  anchor = "bottom",
 }: {
   metrics: { scrollHeight: number; clientHeight: number };
   nearTopOnly?: boolean;
   tailPending?: boolean;
+  anchor?: "bottom" | "top";
 }) {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
-  const { visible, away, jump } = useJumpToLatest(el, { nearTopOnly, tailPending });
+  const { visible, away, jump } = useJumpToLatest(el, { nearTopOnly, tailPending, anchor });
   return (
     <div
       data-testid="scroller"
@@ -253,5 +255,62 @@ describe("useJumpToLatest", () => {
     fireEvent.click(screen.getByRole("button", { name: "latest" }));
     flushFrame(JUMP_FOLLOW_MS);
     expect(remove).toHaveBeenCalledWith("keydown", expect.any(Function), true);
+  });
+
+  describe("top anchor (newest first)", () => {
+    it("shows only when the top is more than one viewport away", () => {
+      render(<Harness metrics={{ scrollHeight: 2000, clientHeight: 500 }} anchor="top" />);
+      const scroller = screen.getByTestId("scroller");
+      expect(latestButton()).toBeNull();
+
+      scrollTo(scroller, 700);
+      expect(latestButton()).toBeTruthy();
+
+      scrollTo(scroller, 300); // still beyond half a screen from the top
+      expect(latestButton()).toBeTruthy();
+
+      scrollTo(scroller, 200);
+      expect(latestButton()).toBeNull();
+    });
+
+    it("jumps to the top and keeps it pinned while late measurement shifts it", () => {
+      const metrics = { scrollHeight: 2000, clientHeight: 500 };
+      render(<Harness metrics={metrics} anchor="top" />);
+      const scroller = screen.getByTestId("scroller");
+      scrollTo(scroller, 1500);
+
+      fireEvent.click(screen.getByRole("button", { name: "latest" }));
+      expect(scroller.scrollTop).toBe(0);
+
+      // Rows above the viewport measured taller and displaced the anchor.
+      scroller.scrollTop = 120;
+      flushFrame();
+      expect(scroller.scrollTop).toBe(0);
+
+      metrics.scrollHeight = 2600;
+      flushFrame();
+      expect(scroller.scrollTop).toBe(0);
+    });
+
+    it("ignores tailPending, which only describes the far edge", () => {
+      render(
+        <Harness metrics={{ scrollHeight: 900, clientHeight: 500 }} anchor="top" tailPending />,
+      );
+      const scroller = screen.getByTestId("scroller");
+
+      scrollTo(scroller, 300); // estimated 100px from the bottom, but 300 from the top
+      expect(latestButton()).toBeNull();
+    });
+
+    it("ignores nearTopOnly, which exists to keep the button off the reading column", () => {
+      render(
+        <Harness metrics={{ scrollHeight: 4000, clientHeight: 500 }} anchor="top" nearTopOnly />,
+      );
+      const scroller = screen.getByTestId("scroller");
+
+      scrollTo(scroller, 2000); // far past the top fifth of the page
+      expect(scroller.dataset.away).toBe("true");
+      expect(latestButton()).toBeTruthy();
+    });
   });
 });

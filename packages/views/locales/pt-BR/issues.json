@@ -672,6 +672,13 @@
     "filter_all": "Tudo",
     "filter_comments": "Comentários",
     "filter_activity": "Atividade",
+    "sort_label": "Ordenar comentários",
+    "sort_newest": "Mais recentes",
+    "sort_oldest": "Mais antigos",
+    "reporter_label": "Relator",
+    "reporter_none": "Sem relator",
+    "reporter_named": "Relator: {{name}}",
+    "reporter_hint": "Comentários de agentes que não são o relator começam recolhidos.",
     "quiet_run_single": "executou sem comentar",
     "quiet_runs_summary_one": "{{count}} execução silenciosa",
     "quiet_runs_summary_other": "{{count}} execuções silenciosas"

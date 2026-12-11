@@ -4,13 +4,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * Drives the issue timeline's "Jump to latest" affordance (MUL-8324, MUL-8951,
  * MUL-9303).
  *
- * `away` is on while the newest entry is more than one screen away, and stays
- * on until the reader is within half a screen of the bottom, so the button
- * does not flicker when the reader rests near the threshold or late content
- * nudges the page. `visible` is `away`, plus — with `nearTopOnly` (mobile) —
- * the reader still being near the top of the page; see `isNearTop`.
+ * `anchor` says where the newest entry lives: at the bottom for the
+ * chronological order, at the top once the reader sorts newest first.
  *
- * `tailPending` says the timeline's last row has not been rendered yet. The
+ * `away` is on while the newest entry is more than one screen away — measured
+ * from whichever edge `anchor` names — and stays on until the reader is within
+ * half a screen of it, so the button does not flicker when the reader rests
+ * near the threshold or late content nudges the page. `visible` is `away`,
+ * plus — with `nearTopOnly` (mobile, bottom anchor only) — the reader still
+ * being near the top of the page; see `isNearTop`.
+ *
+ * `tailPending` says the timeline's last row has not been rendered yet (bottom
+ * anchor only, where "latest" is the last row). The
  * virtualized timeline estimates every row it has not rendered at the height
  * of the first row it measured, usually a one-line activity row, so
  * `scrollHeight` can claim the bottom is close while screens of comments are
@@ -18,18 +23,24 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * and the composer are below the viewport, which counts as away; once the
  * tail renders, `scrollHeight` is exact below the viewport again.
  *
- * `jump` drives scrollTop to the bottom directly instead of asking Virtuoso
- * for the last index: with `customScrollParent`, writing scrollTop is what
- * makes Virtuoso materialize the tail rows, and those rows then grow as their
- * real heights (markdown, code, images) land. The rAF loop keeps re-pinning
- * the bottom for `JUMP_FOLLOW_MS`, or until the reader scrolls themselves.
+ * `jump` drives scrollTop directly instead of asking Virtuoso for the last
+ * index: with `customScrollParent`, writing scrollTop is what makes Virtuoso
+ * materialize the edge rows, and those rows then grow as their real heights
+ * (markdown, code, images) land. The rAF loop keeps re-pinning the edge for
+ * `JUMP_FOLLOW_MS`, or until the reader scrolls themselves.
  */
-/** How long a jump keeps re-pinning the bottom while late content lands. */
+/** How long a jump keeps re-pinning the newest edge while late content lands. */
 export const JUMP_FOLLOW_MS = 2000;
+
+export type JumpToLatestAnchor = "bottom" | "top";
 
 export function useJumpToLatest(
   scrollContainerEl: HTMLElement | null,
-  { nearTopOnly = false, tailPending = false }: { nearTopOnly?: boolean; tailPending?: boolean } = {},
+  {
+    nearTopOnly = false,
+    tailPending = false,
+    anchor = "bottom",
+  }: { nearTopOnly?: boolean; tailPending?: boolean; anchor?: JumpToLatestAnchor } = {},
 ) {
   const [state, setState] = useState(HIDDEN);
   const awayRef = useRef(false);
@@ -44,9 +55,12 @@ export function useJumpToLatest(
     let frame = 0;
     const measure = () => {
       frame = 0;
-      const away = tailPending || isAway(scrollContainerEl, awayRef.current);
+      const away =
+        (anchor === "bottom" && tailPending) ||
+        isAway(scrollContainerEl, awayRef.current, anchor);
       awayRef.current = away;
-      const visible = away && (!nearTopOnly || isNearTop(scrollContainerEl));
+      const visible =
+        away && (anchor === "top" || !nearTopOnly || isNearTop(scrollContainerEl));
       setState((prev) => (prev.away === away && prev.visible === visible ? prev : { away, visible }));
     };
     const schedule = () => {
@@ -64,7 +78,7 @@ export function useJumpToLatest(
       observer?.disconnect();
       if (frame !== 0) cancelAnimationFrame(frame);
     };
-  }, [scrollContainerEl, nearTopOnly, tailPending]);
+  }, [scrollContainerEl, nearTopOnly, tailPending, anchor]);
 
   useEffect(() => () => cancelJumpRef.current?.(), []);
 
@@ -80,16 +94,18 @@ export function useJumpToLatest(
     const deadline = performance.now() + JUMP_FOLLOW_MS;
     let frame = 0;
     let cancelled = false;
-    const toBottom = () => {
-      el.scrollTop = el.scrollHeight - el.clientHeight;
+    const toEdge = () => {
+      el.scrollTop = anchor === "top" ? 0 : el.scrollHeight - el.clientHeight;
     };
+    const atEdge = () =>
+      anchor === "top" ? el.scrollTop <= 1 : distanceFromBottom(el) <= 1;
     const tick = () => {
       if (cancelled) return;
       if (!el.isConnected || performance.now() >= deadline) {
         stop();
         return;
       }
-      if (distanceFromBottom(el) > 1) toBottom();
+      if (!atEdge()) toEdge();
       frame = requestAnimationFrame(tick);
     };
 
@@ -110,9 +126,9 @@ export function useJumpToLatest(
     doc.addEventListener("keydown", stop, { capture: true, passive: true });
     cancelJumpRef.current = stop;
 
-    toBottom();
+    toEdge();
     frame = requestAnimationFrame(tick);
-  }, [scrollContainerEl]);
+  }, [scrollContainerEl, anchor]);
 
   return { visible: state.visible, away: state.away, jump };
 }
@@ -123,9 +139,9 @@ const HIDDEN = { away: false, visible: false };
  * Away once more than a screen is left below; short pages never are. Once
  * away, the reader has to come within `RETURN_WITHIN_SCREENS` of the bottom.
  */
-function isAway(el: HTMLElement, wasAway: boolean) {
+function isAway(el: HTMLElement, wasAway: boolean, anchor: JumpToLatestAnchor) {
   const threshold = wasAway ? el.clientHeight * RETURN_WITHIN_SCREENS : el.clientHeight;
-  return distanceFromBottom(el) > threshold;
+  return (anchor === "top" ? el.scrollTop : distanceFromBottom(el)) > threshold;
 }
 
 /** How close to the bottom, in screens, counts as back at the latest entry. */

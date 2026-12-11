@@ -191,6 +191,12 @@ interface CommentCardProps {
   latestCommentId?: string;
   /** ID of the deep-link / Inbox target comment (only passed when inside this thread). */
   deepLinkTargetId?: string;
+  /**
+   * The thread is collapsed until the reader opens it, because its author is
+   * an agent other than the issue's reporter. An explicit open is remembered
+   * in the collapse store, so it survives virtualization remounts.
+   */
+  defaultCollapsed?: boolean;
 }
 
 // Shared delete confirmation dialog
@@ -1444,6 +1450,7 @@ function CommentCardImpl({
   highlightedCommentId,
   latestCommentId,
   deepLinkTargetId,
+  defaultCollapsed = false,
 }: CommentCardProps) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -1496,8 +1503,9 @@ function CommentCardImpl({
     onRevealCollapsed: (commentId) => expandBody(commentId, { instant: true }),
   });
   const isCollapsed = useCommentCollapseStore((s) => s.isCollapsed(issueId, entry.id));
-  const toggleCollapse = useCommentCollapseStore((s) => s.toggle);
-  const open = !isCollapsed;
+  const isExplicitlyExpanded = useCommentCollapseStore((s) => s.isExpanded(issueId, entry.id));
+  const setCollapsed = useCommentCollapseStore((s) => s.setOpen);
+  const open = !isCollapsed && (!defaultCollapsed || isExplicitlyExpanded);
   // One-shot WAAPI reveal on explicit user toggles only — Virtuoso scroll
   // remounts stay completely still.
   const bodyRevealRef = useRef<HTMLDivElement>(null);
@@ -1506,8 +1514,8 @@ function CommentCardImpl({
   const userExpandedRepliesRef = useRef(false);
   const handleToggle = useCallback(() => {
     userToggledOpenRef.current = true;
-    toggleCollapse(issueId, entry.id);
-  }, [toggleCollapse, issueId, entry.id]);
+    setCollapsed(issueId, entry.id, !open);
+  }, [setCollapsed, issueId, entry.id, open]);
   useLayoutEffect(() => {
     if (!userToggledOpenRef.current) return;
     userToggledOpenRef.current = false;
@@ -1533,7 +1541,7 @@ function CommentCardImpl({
   const replyBoxRef = useRef<ReplyInputHandle>(null);
   const revealReplyBox = () => {
     if (replyFolded) onResolvedExpandChange?.(entry.id, true);
-    if (!open) toggleCollapse(issueId, entry.id);
+    if (!open) setCollapsed(issueId, entry.id, true);
   };
   const focusReply = () => {
     revealReplyBox();
