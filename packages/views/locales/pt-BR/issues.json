@@ -767,6 +767,8 @@
     "add_reaction": "Adicionar reação",
     "collapse_thread": "Recolher thread",
     "expand_thread": "Expandir thread",
+    "collapse_comment": "Recolher comentário",
+    "expand_comment": "Expandir comentário",
     "delete_title": "Excluir comentário",
     "delete_desc": "Este comentário será excluído permanentemente. Esta ação não pode ser desfeita.",
     "delete_desc_with_replies": "Este comentário e todas as suas respostas serão excluídos permanentemente. Esta ação não pode ser desfeita.",

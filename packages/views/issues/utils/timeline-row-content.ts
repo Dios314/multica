@@ -1,4 +1,5 @@
 import type { TimelineEntry } from "@multica/core/types";
+import type { CommentTimelineSort } from "@multica/core/issues/stores";
 import { isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { redactSecrets } from "../../common/task-transcript/redact";
 import {
@@ -17,10 +18,14 @@ export type TimelineRowItem =
   | { kind: "activity-group"; id: string }
   | { kind: "activity-stream"; id: string };
 
-/** What the reader has folded: resolved threads they opened, threads they collapsed. */
+/**
+ * What the reader has folded: resolved threads they opened, comments they
+ * collapsed (roots and replies alike), and how each thread orders its replies.
+ */
 export interface TimelineFolds {
   expandedResolved: ReadonlySet<string>;
   collapsed: ReadonlySet<string>;
+  sort: CommentTimelineSort;
 }
 
 /** A Markdown body a row renders: a comment, or the output of a run that posted none. */
@@ -75,15 +80,22 @@ function threadContent(
   if (!isDeletedComment(root) && !notice) add(root.id, itemId, root.content);
   const resolution = deriveThreadResolution(root, replies);
   const foldedTo = resolution.kind === "reply" && !folds.expandedResolved.has(root.id) ? resolution.resolutionId : null;
-  for (const row of orderVisibleThreadRows(root, replies, runs, foldedTo)) {
+  const rows = orderVisibleThreadRows(root, replies, runs, foldedTo);
+  // Newest-first reverses a thread's rows inside its root card; the folded
+  // resolution view stays as the bar lays it out.
+  if (folds.sort === "newest" && !foldedTo) rows.reverse();
+  for (const row of rows) {
     if (!("run" in row)) {
-      if (!isDeletedComment(row)) add(row.id, row.id, row.content);
+      if (!isDeletedComment(row) && !folds.collapsed.has(row.id)) add(row.id, row.id, row.content);
       continue;
     }
     const reply = row.reply && !isDeletedComment(row.reply) && !isRunFailureNotice(row.reply, row.run.task)
       ? row.reply : undefined;
-    if (reply) add(reply.id, reply.id, reply.content);
-    else bodies.push(...runOutputBody(row.run, row.run.task.id));
+    if (reply) {
+      if (!folds.collapsed.has(reply.id)) add(reply.id, reply.id, reply.content);
+    } else {
+      bodies.push(...runOutputBody(row.run, row.run.task.id));
+    }
   }
   return { shape: "thread", bodies };
 }

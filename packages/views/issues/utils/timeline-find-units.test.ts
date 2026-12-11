@@ -14,7 +14,7 @@ function comment(id: string, content: string, overrides: Partial<TimelineEntry> 
   return { id, type: "comment", actor_type: "member", actor_id: "user", created_at: "2026-09-07T00:00:00Z", content, ...overrides };
 }
 const at = (minute: number) => `2026-09-07T00:0${minute}:00Z`;
-const OPEN: TimelineFolds = { expandedResolved: new Set(), collapsed: new Set() };
+const OPEN: TimelineFolds = { expandedResolved: new Set(), collapsed: new Set(), sort: "oldest" };
 const keys = (units: { key: string }[]) => units.map((unit) => unit.key);
 
 describe("buildTimelineFindUnits", () => {

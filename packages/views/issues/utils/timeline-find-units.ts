@@ -16,6 +16,10 @@ export interface TimelineFindUnit {
   anchorId: string;
   /** Lower-cased rendered text (see {@link markdownSearchText}). */
   text: string;
+  /** The thread root that must be open for this body to render. */
+  rootId?: string;
+  /** The comment itself, when the body is a comment (not a run's output). */
+  commentId?: string;
 }
 
 /**
@@ -35,9 +39,18 @@ export function buildTimelineFindUnits(
   for (const item of items) {
     const content = timelineRowContent(item, threadReplies, commentRuns, folds);
     if (content.shape !== "thread" && content.shape !== "run") continue;
+    const rootId = item.kind === "comment" ? item.entry.id
+      : item.kind === "run" && item.entry ? item.entry.id : undefined;
     for (const body of content.bodies) {
       const text = markdownSearchText(body.markdown).toLowerCase();
-      if (text.trim()) units.push({ key: body.key, itemId: item.id, anchorId: body.anchorId, text });
+      if (text.trim()) units.push({
+        key: body.key,
+        itemId: item.id,
+        anchorId: body.anchorId,
+        text,
+        rootId,
+        commentId: body.key.startsWith("run:") ? undefined : body.key,
+      });
     }
   }
   return units;

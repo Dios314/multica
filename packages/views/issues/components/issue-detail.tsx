@@ -480,6 +480,7 @@ function shallowEqualEntries(a: TimelineEntry[], b: TimelineEntry[]): boolean {
 
 const EMPTY_COLLAPSED_IDS: string[] = [];
 const EMPTY_EXPANDED_IDS: string[] = [];
+const EMPTY_COLLAPSED_SET: ReadonlySet<string> = new Set();
 
 // Flat per-item shape consumed by <Virtuoso>. Virtuoso needs a flat array
 // where each entry is one rendered row; we keep the grouping logic from
@@ -1792,17 +1793,19 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     },
     [commentSort, id, setSortPreference],
   );
-  // Non-reporter agent root threads start collapsed. Pinned and resolved
-  // threads keep their existing presentation: pinned because the reader asked
-  // for them to stay visible, resolved because they already fold to a bar.
-  // Replies are never folded here; they move with their root thread.
-  const defaultCollapsedThreadIds = useMemo(() => {
+  // Non-reporter agent comments start collapsed — thread roots and in-thread
+  // replies alike. Pinned and resolved comments keep their existing
+  // presentation: pinned because the reader asked for them to stay visible,
+  // resolved because they already fold to a bar. A pending optimistic comment
+  // stays open so its send state is visible.
+  const defaultCollapsedCommentIds = useMemo(() => {
     const ids = new Set<string>();
     for (const entry of displayTimeline) {
-      if (entry.type !== "comment" || entry.parent_id) continue;
+      if (entry.type !== "comment") continue;
       if (entry.actor_type !== "agent") continue;
       if (reporterId && entry.actor_id === reporterId) continue;
       if (entry.pinned_at || entry.resolved_at || isDeletedComment(entry)) continue;
+      if (entry.optimistic_status) continue;
       ids.add(entry.id);
     }
     return ids;
@@ -1996,10 +1999,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         ? [{ kind: "activity-stream", id: "activity-stream", rows: activityStreamRows }]
         : [];
     }
-    // Newest first reverses whole top-level rows only. A thread keeps its
-    // replies in chronological order inside its root card, so sorting never
-    // splits a conversation; the Activity-only stream is already chronological
-    // and stays that way.
+    // Newest first reverses whole top-level rows; each thread's replies sort
+    // inside its root card (newest reply first) without splitting the
+    // conversation. The Activity-only stream is already chronological and
+    // stays that way.
     if (commentSort === "newest" && effectiveTimelineFilter !== "activity") {
       return [...ordered].reverse();
     }
@@ -2014,28 +2017,35 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const virtualTimelineRef = useRef<HTMLDivElement>(null);
   const collapsedThreadIds = useCommentCollapseStore((s) => s.collapsedByIssue[id] ?? EMPTY_COLLAPSED_IDS);
   const explicitlyExpandedThreadIds = useCommentCollapseStore((s) => s.expandedByIssue[id] ?? EMPTY_EXPANDED_IDS);
-  // The set every height estimate and find walk must see: user-collapsed
-  // threads plus the reporter preference's default, minus threads the reader
-  // has explicitly opened.
-  const effectiveCollapsedThreadIds = useMemo<ReadonlySet<string>>(() => {
+  // The set every height estimate must see: user-collapsed comments plus the
+  // reporter preference's default, minus comments the reader has explicitly
+  // opened.
+  const effectiveCollapsedCommentIds = useMemo<ReadonlySet<string>>(() => {
     const explicit = new Set(explicitlyExpandedThreadIds);
     const set = new Set(collapsedThreadIds);
-    for (const rootId of defaultCollapsedThreadIds) {
-      if (!explicit.has(rootId)) set.add(rootId);
+    for (const commentId of defaultCollapsedCommentIds) {
+      if (!explicit.has(commentId)) set.add(commentId);
     }
     return set;
-  }, [collapsedThreadIds, explicitlyExpandedThreadIds, defaultCollapsedThreadIds]);
+  }, [collapsedThreadIds, explicitlyExpandedThreadIds, defaultCollapsedCommentIds]);
   const findUnits = useMemo(() => {
     let built: TimelineFindUnit[] | null = null;
-    const folds = { expandedResolved, collapsed: effectiveCollapsedThreadIds };
+    // Find searches collapsed comments too: a match there expands its thread
+    // and reply on reveal, so folding never makes text unreachable.
+    const folds = { expandedResolved, collapsed: EMPTY_COLLAPSED_SET, sort: commentSort };
     return () => (built ??= buildTimelineFindUnits(items, timelineView.threadReplies, commentRuns, folds));
-  }, [items, timelineView.threadReplies, commentRuns, expandedResolved, effectiveCollapsedThreadIds]);
+  }, [items, timelineView.threadReplies, commentRuns, expandedResolved, commentSort]);
   const [findReveal, setFindReveal] = useState<{ unit: TimelineFindUnit; done: () => void } | null>(null);
   const revealFindUnit = useCallback((unit: TimelineFindUnit, done: () => void) => {
+    // Open the enclosing thread and the matched reply before the landing
+    // effect measures, so the match has a body to land on.
+    const collapse = useCommentCollapseStore.getState();
+    if (unit.rootId) collapse.setOpen(id, unit.rootId, true);
+    if (unit.commentId && unit.commentId !== unit.rootId) collapse.setOpen(id, unit.commentId, true);
     const request = { unit, done };
     setFindReveal(request);
     return () => setFindReveal((current) => (current === request ? null : current));
-  }, []);
+  }, [id]);
   const readerOpen = useCommentBodyFoldStore((s) => s.activeReaderCommentId !== null);
   const revealCollapsedCommentBody = useCallback((commentId: string) => {
     useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
@@ -2197,7 +2207,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       items,
       timelineView.threadReplies,
       commentRuns,
-      { expandedResolved, collapsed: effectiveCollapsedThreadIds },
+      { expandedResolved, collapsed: effectiveCollapsedCommentIds, sort: commentSort },
       {
         charsPerLine: timelineCharsPerLine(scrollContainerWidth),
         activityLines: (itemId) => {
@@ -2221,8 +2231,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         },
       },
     );
-  }, [timelineMeasured, scrollContainerWidth, items, timelineView.threadReplies, commentRuns, expandedResolved,
-    effectiveCollapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, activityStreamRows, showOlderActivityStream]);
+  }, [timelineMeasured, scrollContainerWidth, items, timelineView.threadReplies, commentRuns, expandedResolved, commentSort,
+    effectiveCollapsedCommentIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, activityStreamRows, showOlderActivityStream]);
   // Whether Virtuoso can place a row by index. Without estimates it needs one
   // measured row first: the timeline is scrolled into view to get it. With
   // estimates it already can, and that detour would mount the top of the
@@ -2381,6 +2391,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // scrollIntoView, which also scrolls the desktop shell (#3929).
   const jumpToComment = useCallback(
     (commentId: string) => {
+      // A jump to a reply is an explicit open: it may start folded by the
+      // reporter preference.
+      if (replyToRoot.has(commentId)) {
+        useCommentCollapseStore.getState().setOpen(id, commentId, true);
+      }
       const el = document.getElementById(`comment-${commentId}`);
       const container = scrollContainerEl;
       if (!el || !container) return;
@@ -2389,7 +2404,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       container.scrollTop = Math.max(0, container.scrollTop + (e.top - c.top) - 16);
       flashJumpTarget(commentId);
     },
-    [scrollContainerEl, flashJumpTarget],
+    [id, replyToRoot, scrollContainerEl, flashJumpTarget],
   );
   const jumpToThread = useCallback(
     (threadId: string) => {
@@ -2417,6 +2432,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       if (!rootId || !root) return;
       const collapse = useCommentCollapseStore.getState();
       collapse.setOpen(id, rootId, true);
+      // The reply itself may start folded by the reporter preference.
+      collapse.setOpen(id, replyId, true);
       if (!expandedResolved.has(rootId)) {
         const resolution = deriveThreadResolution(root, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES);
         if (resolution.kind === "root" || (resolution.kind === "reply" && resolution.resolutionId !== replyId)) {
@@ -2584,6 +2601,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       if (root && !headsThread) {
         const collapse = useCommentCollapseStore.getState();
         collapse.setOpen(id, root.id, true);
+        if (run.hasReply && run.commentId) collapse.setOpen(id, run.commentId, true);
       }
       if (
         root && !expandedResolved.has(root.id) &&
@@ -2881,6 +2899,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const collapse = useCommentCollapseStore.getState();
     if (rootId) {
       collapse.setOpen(id, rootId, true);
+      // A reply target may itself start folded; the landing needs its body.
+      if (replyToRoot.has(targetId)) collapse.setOpen(id, targetId, true);
       // Root resolved → the whole thread is a folded bar.
       const rootItem = items[targetIdx];
       if (rootItem?.kind === "resolved-bar" || (rootItem?.kind === "run" && rootItem.entry?.resolved_at && !expandedResolved.has(rootId))) {
@@ -2978,7 +2998,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         interruptedLandingRef.current = highlightCommentId;
       }
     };
-  }, [highlightCommentId, highlightTargetId, highlightProcessGroupId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, activityStreamRows, showOlderActivityStream, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
+  }, [highlightCommentId, highlightTargetId, highlightProcessGroupId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, activityStreamRows, showOlderActivityStream, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, replyToRoot, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
 
   // Land on the comment in-page find stepped to, the way a deep link lands.
   useEffect(() => {
@@ -3847,7 +3867,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           highlightedId={highlightedId}
           commentProps={reply ? {
             issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: runReplies,
-            defaultCollapsed: defaultCollapsedThreadIds.has(reply.id),
+            defaultCollapsedIds: defaultCollapsedCommentIds, sort: commentSort,
             currentUserId: user?.id, canModerate: canModerateComments, onReply: submitReply,
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
@@ -3887,7 +3907,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             enteringRunIds={enteringRunIdsByThread.get(item.id)}
             entry={item.entry}
             replies={cardReplies}
-            defaultCollapsed={defaultCollapsedThreadIds.has(item.id)}
+            defaultCollapsedIds={defaultCollapsedCommentIds}
+            sort={commentSort}
             currentUserId={user?.id}
             canModerate={canModerateComments}
             onReply={submitReply}
@@ -4657,39 +4678,37 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     })}
                   </div>
                 )}
-                {discussionCount > 1 && (
-                  <div
-                    role="group"
-                    aria-label={t(($) => $.timeline.sort_label)}
-                    data-timeline-sort
-                    className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
-                  >
-                    {(
-                      [
-                        { value: "newest" as const, label: t(($) => $.timeline.sort_newest) },
-                        { value: "oldest" as const, label: t(($) => $.timeline.sort_oldest) },
-                      ] as const
-                    ).map((option) => {
-                      const active = commentSort === option.value;
-                      return (
-                        <button
-                          key={option.value}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => handleCommentSortChange(option.value)}
-                          className={cn(
-                            "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                            active
-                              ? "bg-surface text-foreground shadow-surface"
-                              : "text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          {option.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                <div
+                  role="group"
+                  aria-label={t(($) => $.timeline.sort_label)}
+                  data-timeline-sort
+                  className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+                >
+                  {(
+                    [
+                      { value: "newest" as const, label: t(($) => $.timeline.sort_newest) },
+                      { value: "oldest" as const, label: t(($) => $.timeline.sort_oldest) },
+                    ] as const
+                  ).map((option) => {
+                    const active = commentSort === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => handleCommentSortChange(option.value)}
+                        className={cn(
+                          "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          active
+                            ? "bg-surface text-foreground shadow-surface"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
                 {reporterCandidates.length > 0 && (
                   <Popover open={reporterPickerOpen} onOpenChange={setReporterPickerOpen}>
                     <PopoverTrigger

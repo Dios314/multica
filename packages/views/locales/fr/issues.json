@@ -767,6 +767,8 @@
     "add_reaction": "Ajouter une réaction",
     "collapse_thread": "Replier le fil",
     "expand_thread": "Développer le fil",
+    "collapse_comment": "Replier le commentaire",
+    "expand_comment": "Développer le commentaire",
     "delete_title": "Supprimer le commentaire",
     "delete_desc": "Ce commentaire sera définitivement supprimé. Cette action est irréversible.",
     "delete_desc_with_replies": "Ce commentaire et toutes ses réponses seront définitivement supprimés. Cette action est irréversible.",

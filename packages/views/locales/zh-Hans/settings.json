@@ -358,7 +358,7 @@
     },
     "reading_width": {
       "title": "阅读宽度",
-      "description": "仅用于任务详情页。选择“自动”时，内容面板达到 1600px 后自动加宽。",
+      "description": "仅用于任务详情页。选择\"自动\"时，内容面板达到 1600px 后自动加宽。",
       "auto": "自动",
       "comfortable": "舒适",
       "wide": "宽",

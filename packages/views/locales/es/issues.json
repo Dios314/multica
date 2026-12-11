@@ -746,6 +746,8 @@
     "add_reaction": "Añadir reacción",
     "collapse_thread": "Plegar conversación",
     "expand_thread": "Desplegar conversación",
+    "collapse_comment": "Plegar comentario",
+    "expand_comment": "Desplegar comentario",
     "delete_title": "Eliminar comentario",
     "delete_desc": "Este comentario se eliminará permanentemente. No se puede deshacer.",
     "delete_desc_with_replies": "Este comentario y todas sus respuestas se eliminarán permanentemente. No se puede deshacer.",

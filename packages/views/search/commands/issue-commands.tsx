@@ -42,7 +42,7 @@ import { useShortcut } from "@multica/core/shortcuts";
 import type { AgentTask, Issue } from "@multica/core/types";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { useIssueActions } from "../../issues/actions/use-issue-actions";
-import { resolvedThreadRootIds, rootCommentIds } from "../../issues/components/thread-utils";
+import { resolvedThreadRootIds } from "../../issues/components/thread-utils";
 import { canRetryRun } from "../../issues/components/retry-run-button";
 import { useT } from "../../i18n";
 import { usePalette } from "../palette-context";
@@ -324,7 +324,9 @@ export function useIssueCommandGroup(
             void queryClient
               .ensureQueryData(issueTimelineOptions(single.id))
               .then((entries) => {
-                useCommentCollapseStore.getState().collapseAll(single.id, rootCommentIds(entries));
+                // Roots and replies fold independently now, so fold them all.
+                const commentIds = entries.filter((entry) => entry.type === "comment").map((entry) => entry.id);
+                useCommentCollapseStore.getState().collapseAll(single.id, commentIds);
                 useResolvedExpandStore.getState().collapseAll(single.id);
               })
               .catch(() => {});
@@ -339,7 +341,10 @@ export function useIssueCommandGroup(
             void queryClient
               .ensureQueryData(issueTimelineOptions(single.id))
               .then((entries) => {
-                useCommentCollapseStore.getState().expandAll(single.id, rootCommentIds(entries));
+                useCommentCollapseStore.getState().expandAll(
+                  single.id,
+                  entries.filter((entry) => entry.type === "comment").map((entry) => entry.id),
+                );
                 useResolvedExpandStore
                   .getState()
                   .expandAll(single.id, resolvedThreadRootIds(entries));

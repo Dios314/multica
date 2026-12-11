@@ -2069,6 +2069,8 @@ describe("IssueDetail (shared)", () => {
     };
     mockApiObj.listTimeline.mockResolvedValue([root, first, latest]);
     mockApiObj.listTasksByIssue.mockResolvedValue([task]);
+    // Run placement is asserted in send-time order.
+    useCommentTimelineViewStore.setState({ sortByIssue: { "issue-1": "oldest" } });
     const { container } = renderIssueDetail();
 
     await screen.findByText("Waiting for an available agent.");
@@ -2102,6 +2104,8 @@ describe("IssueDetail (shared)", () => {
     };
     mockApiObj.listTimeline.mockResolvedValue([root, first, latest]);
     mockApiObj.listTasksByIssue.mockResolvedValue([running, queued]);
+    // Run placement is asserted in send-time order.
+    useCommentTimelineViewStore.setState({ sortByIssue: { "issue-1": "oldest" } });
     const { container } = renderIssueDetail();
 
     await waitFor(() => {
@@ -2198,6 +2202,8 @@ describe("IssueDetail (shared)", () => {
     let timeline = [root, second, third];
     mockApiObj.listTimeline.mockResolvedValue(timeline);
     mockApiObj.listTasksByIssue.mockResolvedValue(tasks);
+    // Run placement is asserted in send-time order.
+    useCommentTimelineViewStore.setState({ sortByIssue: { "issue-1": "oldest" } });
     const client = createTestQueryClient();
     const { container } = render(<I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={client}><IssueDetail issueId="issue-1" defaultSidebarOpen={false} /></QueryClientProvider>
@@ -2277,6 +2283,8 @@ describe("IssueDetail (shared)", () => {
       answer("elon-review", elon, "Review complete", "2026-01-16T00:32:29Z"),
       request("follow-up", "Fix it, then ask for another review", "2026-01-16T00:35:05Z")]);
     mockApiObj.listTasksByIssue.mockResolvedValue([elon, steve]);
+    // The send-time order this test asserts is the timeline's oldest-first order.
+    useCommentTimelineViewStore.setState({ sortByIssue: { "issue-1": "oldest" } });
     const { container } = renderIssueDetail();
 
     await screen.findByText("Review complete");
@@ -2301,6 +2309,8 @@ describe("IssueDetail (shared)", () => {
     };
     mockApiObj.listTimeline.mockResolvedValue([root, trigger]);
     mockApiObj.listTasksByIssue.mockResolvedValue([task]);
+    // Run placement is asserted in send-time order.
+    useCommentTimelineViewStore.setState({ sortByIssue: { "issue-1": "oldest" } });
     const { container } = renderIssueDetail();
     await screen.findByText(trigger.content);
     await waitFor(() => expect(container.querySelector(`[data-run-comment-id="${task.id}"]`)).not.toBeNull());
@@ -2703,7 +2713,25 @@ describe("IssueDetail (shared)", () => {
       );
     });
 
-    it("keeps replies inside their collapsed root across expansion and sorting", async () => {
+    it("keeps the sort control visible with a single discussion thread", async () => {
+      mockApiObj.listTimeline.mockResolvedValue([humanRoot()]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+
+      const sortControl = container.querySelector("[data-timeline-sort]") as HTMLElement;
+      expect(sortControl).not.toBeNull();
+      expect(within(sortControl).getByRole("button", { name: "Newest" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(within(sortControl).getByRole("button", { name: "Oldest" })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+    });
+
+    it("folds non-reporter agent replies inside an open thread and toggles them on their own", async () => {
       useCommentTimelineViewStore.setState({
         reporterByIssue: { "issue-1": "" },
         sortByIssue: {},
@@ -2723,27 +2751,107 @@ describe("IssueDetail (shared)", () => {
       await screen.findByText("Human opening note");
 
       const agent = () => card(container, "agent");
-      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeNull();
       expect(within(agent()).getByText("1 reply")).toBeInTheDocument();
 
       fireEvent.click(within(agent()).getByRole("button", { name: "Expand thread" }));
+      // Opening the thread reveals the reply's header, not its body: the
+      // reply starts folded on its own author preference.
+      expect(agent().querySelector('[data-mc="comment-reply"]')).toBeTruthy();
+      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeNull();
+      expect(within(agent()).getByText("Agent reply body")).toBeInTheDocument();
+      expect(within(agent()).getByRole("button", { name: "Expand comment" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+
+      fireEvent.click(within(agent()).getByRole("button", { name: "Expand comment" }));
       expect(
         agent().querySelector('[data-mc="comment-reply"] [data-comment-content="agent-reply"]'),
       ).toBeTruthy();
+      expect(useCommentCollapseStore.getState().isExpanded("issue-1", "agent-reply")).toBe(true);
 
-      await waitFor(() => expect(rootOrder(container)).toEqual(["human-root", "agent-root"]));
+      // Collapsing the root keeps the reply's own explicit open for the next
+      // time the thread opens; the two states are stored separately.
+      fireEvent.click(within(agent()).getByRole("button", { name: "Collapse thread" }));
+      expect(agent().querySelector('[data-mc="comment-reply"]')).toBeNull();
+      fireEvent.click(within(agent()).getByRole("button", { name: "Expand thread" }));
+      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeTruthy();
+
+      // The reply folds on its own without touching the root.
+      fireEvent.click(within(agent()).getByRole("button", { name: "Collapse comment" }));
+      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeNull();
+      expect(agent().querySelector('[data-comment-content="agent-root"]')).toBeTruthy();
+      expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "agent-reply")).toBe(true);
+    });
+
+    it("orders a thread's replies by the active sort without refetching", async () => {
+      useCommentTimelineViewStore.setState({
+        reporterByIssue: { "issue-1": "" },
+        sortByIssue: {},
+      });
+      mockApiObj.listTimeline.mockResolvedValue([
+        agentRoot("2026-01-17T00:00:00Z"),
+        comment("reply-old", {
+          parent_id: "agent-root",
+          content: "Older reply",
+          created_at: "2026-01-17T01:00:00Z",
+          updated_at: "2026-01-17T01:00:00Z",
+        }),
+        comment("reply-new", {
+          parent_id: "agent-root",
+          content: "Newer reply",
+          created_at: "2026-01-17T02:00:00Z",
+          updated_at: "2026-01-17T02:00:00Z",
+        }),
+        humanRoot("2026-01-19T00:00:00Z"),
+      ]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+      fireEvent.click(within(card(container, "agent")).getByRole("button", { name: "Expand thread" }));
+
+      const replyOrder = () =>
+        Array.from(
+          card(container, "agent").querySelectorAll('[data-mc="comment-reply"]'),
+        ).map((el) => (el.textContent?.includes("Newer reply") ? "newer" : "older"));
+
+      // Newest-first reverses the rows inside the root card; the root itself
+      // stays first, so the thread structure never scatters.
+      await waitFor(() => expect(replyOrder()).toEqual(["newer", "older"]));
+      expect(mockApiObj.listTimeline).toHaveBeenCalledTimes(1);
+
       const sortControl = container.querySelector("[data-timeline-sort]") as HTMLElement;
       fireEvent.click(within(sortControl).getByRole("button", { name: "Oldest" }));
 
-      // The sort remounts the virtualized list; the explicit expand survives
-      // the remount, and the reply stays inside its root's card.
-      await waitFor(() => expect(rootOrder(container)).toEqual(["agent-root", "human-root"]));
+      await waitFor(() => expect(replyOrder()).toEqual(["older", "newer"]));
+      // Sorting is a client-side transform over the same timeline response.
+      expect(mockApiObj.listTimeline).toHaveBeenCalledTimes(1);
       expect(
-        agent().querySelector('[data-mc="comment-reply"] [data-comment-content="agent-reply"]'),
-      ).toBeTruthy();
-      expect(
-        card(container, "member").querySelector('[data-comment-content="agent-reply"]'),
+        card(container, "member").querySelector('[data-comment-content="reply-new"]'),
       ).toBeNull();
+    });
+
+    it("opens a deep-linked reply that starts folded", async () => {
+      useCommentTimelineViewStore.setState({
+        reporterByIssue: { "issue-1": "" },
+        sortByIssue: {},
+      });
+      mockApiObj.listTimeline.mockResolvedValue([
+        agentRoot("2026-01-17T00:00:00Z"),
+        comment("reply-target", {
+          parent_id: "agent-root",
+          content: "Linked reply body",
+          created_at: "2026-01-17T01:00:00Z",
+          updated_at: "2026-01-17T01:00:00Z",
+        }),
+      ]);
+
+      const { container } = renderIssueDetailWithHighlight("reply-target");
+
+      await waitFor(() =>
+        expect(container.querySelector('[data-comment-content="reply-target"]')).not.toBeNull(),
+      );
+      expect(useCommentCollapseStore.getState().isExpanded("issue-1", "reply-target")).toBe(true);
     });
   });
 
@@ -5243,6 +5351,8 @@ describe("IssueDetail (shared)", () => {
       completed_at: null, result: null, error: null,
       created_at: "2026-01-17T00:00:01Z", trigger_comment_id: "confirm", delivered_comment_ids: ["confirm"],
     }]);
+    // Posting order is the timeline's oldest-first order.
+    useCommentTimelineViewStore.setState({ sortByIssue: { "issue-1": "oldest" } });
 
     const { container } = renderIssueDetail();
     await screen.findByText("Step 2 done");
