@@ -10,7 +10,11 @@ import { ApiError } from "@multica/core/api/client";
 import { toast } from "sonner";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useCommentBodyFoldStore } from "@multica/core/issues/stores/comment-body-fold-store";
-import { useCommentCollapseStore, useCommentComposerStore } from "@multica/core/issues/stores";
+import {
+  useCommentCollapseStore,
+  useCommentComposerStore,
+  useCommentTimelineViewStore,
+} from "@multica/core/issues/stores";
 import {
   DEFAULT_SUB_ISSUE_ROW_PROPERTIES,
   useSubIssueDisplayStore,
@@ -430,26 +434,57 @@ vi.mock("@multica/core/issues/stores", async () => ({
   ),
   selectRecentIssues: () => () => [],
   // Reactive in-memory stand-in: a quick-jump to a reply reopens a thread the
-  // reader collapsed, so the card has to re-render when `toggle` runs.
+  // reader collapsed, so the card has to re-render when `setOpen` runs.
   useCommentCollapseStore: (await vi.importActual<typeof import("zustand")>("zustand")).create<{
     collapsedByIssue: Record<string, string[]>;
+    expandedByIssue: Record<string, string[]>;
     isCollapsed: (issueId: string, commentId: string) => boolean;
+    isExpanded: (issueId: string, commentId: string) => boolean;
+    setOpen: (issueId: string, commentId: string, open: boolean) => void;
     toggle: (issueId: string, commentId: string) => void;
+    collapseAll: (issueId: string, commentIds: readonly string[]) => void;
+    expandAll: (issueId: string, commentIds?: readonly string[]) => void;
   }>()((set, get) => ({
     collapsedByIssue: {},
+    expandedByIssue: {},
     isCollapsed: (issueId, commentId) => get().collapsedByIssue[issueId]?.includes(commentId) ?? false,
-    toggle: (issueId, commentId) =>
+    isExpanded: (issueId, commentId) => get().expandedByIssue[issueId]?.includes(commentId) ?? false,
+    setOpen: (issueId, commentId, open) =>
       set((s) => {
-        const current = s.collapsedByIssue[issueId] ?? [];
+        const collapsed = s.collapsedByIssue[issueId] ?? [];
+        const expanded = s.expandedByIssue[issueId] ?? [];
         return {
           collapsedByIssue: {
             ...s.collapsedByIssue,
-            [issueId]: current.includes(commentId)
-              ? current.filter((c) => c !== commentId)
-              : [...current, commentId],
+            [issueId]: open ? collapsed.filter((c) => c !== commentId) : [...collapsed, commentId],
+          },
+          expandedByIssue: {
+            ...s.expandedByIssue,
+            [issueId]: open ? [...expanded, commentId] : expanded.filter((c) => c !== commentId),
           },
         };
       }),
+    toggle: (issueId, commentId) => get().setOpen(issueId, commentId, get().isCollapsed(issueId, commentId)),
+    collapseAll: (issueId, commentIds) =>
+      set((s) => ({
+        collapsedByIssue: { ...s.collapsedByIssue, [issueId]: [...commentIds] },
+        expandedByIssue: { ...s.expandedByIssue, [issueId]: [] },
+      })),
+    expandAll: (issueId, commentIds) =>
+      set((s) => ({
+        collapsedByIssue: { ...s.collapsedByIssue, [issueId]: [] },
+        expandedByIssue: { ...s.expandedByIssue, [issueId]: [...(commentIds ?? [])] },
+      })),
+  })),
+  // In-memory stand-in for the persisted view preferences: the per-issue
+  // reporter, read by issue-detail and written from the header control.
+  useCommentTimelineViewStore: (await vi.importActual<typeof import("zustand")>("zustand")).create<{
+    reporterByIssue: Record<string, string>;
+    setReporter: (issueId: string, agentId: string | null) => void;
+  }>()((set) => ({
+    reporterByIssue: {},
+    setReporter: (issueId, agentId) =>
+      set((s) => ({ reporterByIssue: { ...s.reporterByIssue, [issueId]: agentId ?? "" } })),
   })),
   useCommentDraftStore: Object.assign(
     (selector?: any) => {
@@ -645,7 +680,12 @@ beforeEach(() => {
   // The resolved-expand store is module-global (not per-mount like the old
   // useState); reset so one test's expansions can't leak into the next.
   useResolvedExpandStore.setState({ expandedByIssue: {} });
-  useCommentCollapseStore.setState({ collapsedByIssue: {} });
+  useCommentCollapseStore.setState({ collapsedByIssue: {}, expandedByIssue: {} });
+  // The fixture issue is assigned to a human, so the reporter default is
+  // "none" and every agent root would start collapsed. Most cases here are
+  // about other behavior and read agent comments directly, so pin the fixture
+  // agent as reporter; the collapse/reporter cases override this themselves.
+  useCommentTimelineViewStore.setState({ reporterByIssue: { "issue-1": "agent-1" } });
   useCommentBodyFoldStore.getState().reset();
   useCommentComposerStore.setState({ autoFoldLongComments: false });
 });
@@ -2520,6 +2560,199 @@ describe("IssueDetail (shared)", () => {
     });
 
     expect(screen.getByText("I can help with this")).toBeInTheDocument();
+  });
+
+  describe("comment reporter and collapse", () => {
+    function comment(
+      id: string,
+      overrides: Partial<TimelineEntry> = {},
+    ): TimelineEntry {
+      return {
+        type: "comment",
+        id,
+        actor_type: "agent",
+        actor_id: "agent-1",
+        content: id,
+        parent_id: null,
+        created_at: "2026-01-17T00:00:00Z",
+        updated_at: "2026-01-17T00:00:00Z",
+        comment_type: "comment",
+        ...overrides,
+      };
+    }
+
+    const humanRoot = (createdAt = "2026-01-16T00:00:00Z") =>
+      comment("human-root", {
+        actor_type: "member",
+        actor_id: "user-1",
+        content: "Human opening note",
+        created_at: createdAt,
+        updated_at: createdAt,
+      });
+    const agentRoot = (createdAt = "2026-01-17T00:00:00Z") =>
+      comment("agent-root", {
+        content: "Agent progress report",
+        created_at: createdAt,
+        updated_at: createdAt,
+      });
+
+    const card = (container: HTMLElement, authorType: "agent" | "member") =>
+      container.querySelector<HTMLElement>(
+        `[data-mc="comment"][data-author-type="${authorType}"]`,
+      )!;
+
+    it("collapses non-reporter agent threads by default and expands them on click", async () => {
+      useCommentTimelineViewStore.setState({ reporterByIssue: { "issue-1": "" } });
+      mockApiObj.listTimeline.mockResolvedValue([humanRoot(), agentRoot()]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+
+      expect(
+        card(container, "member").querySelector('[data-comment-content="human-root"]'),
+      ).toBeTruthy();
+      const agent = card(container, "agent");
+      expect(agent.querySelector('[data-comment-content="agent-root"]')).toBeNull();
+      // The collapsed header still identifies the author and offers the text.
+      expect(within(agent).getByText("Claude Agent")).toBeInTheDocument();
+      expect(within(agent).getByText("Agent progress report")).toBeInTheDocument();
+
+      fireEvent.click(within(agent).getByRole("button", { name: "Expand thread" }));
+      expect(agent.querySelector('[data-comment-content="agent-root"]')).toBeTruthy();
+      expect(useCommentCollapseStore.getState().isExpanded("issue-1", "agent-root")).toBe(true);
+
+      fireEvent.click(within(agent).getByRole("button", { name: "Collapse thread" }));
+      expect(agent.querySelector('[data-comment-content="agent-root"]')).toBeNull();
+    });
+
+    it("lets the reader pick a reporter, opening that agent's threads", async () => {
+      useCommentTimelineViewStore.setState({ reporterByIssue: {} });
+      mockApiObj.listTimeline.mockResolvedValue([humanRoot(), agentRoot()]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+      expect(
+        card(container, "agent").querySelector('[data-comment-content="agent-root"]'),
+      ).toBeNull();
+
+      fireEvent.click(container.querySelector("[data-timeline-reporter]")!);
+      const picker = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>(
+          '[data-testid="timeline-reporter-popover"]',
+        );
+        if (!el) throw new Error("reporter picker did not open");
+        return el;
+      });
+      fireEvent.click(within(picker).getByRole("button", { name: "Claude Agent" }));
+
+      await waitFor(() =>
+        expect(
+          card(container, "agent").querySelector('[data-comment-content="agent-root"]'),
+        ).toBeTruthy(),
+      );
+      expect(
+        useCommentTimelineViewStore.getState().reporterByIssue["issue-1"],
+      ).toBe("agent-1");
+    });
+
+    it("folds non-reporter agent roots and replies with reporter-based folding", async () => {
+      useCommentTimelineViewStore.setState({ reporterByIssue: { "issue-1": "" } });
+      mockApiObj.listTimeline.mockResolvedValue([
+        humanRoot(),
+        agentRoot("2026-01-17T00:00:00Z"),
+        comment("agent-reply", {
+          parent_id: "agent-root",
+          content: "Agent reply body",
+          created_at: "2026-01-18T00:00:00Z",
+          updated_at: "2026-01-18T00:00:00Z",
+        }),
+      ]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+
+      const agent = () => card(container, "agent");
+      // Non-reporter agent roots and replies start folded.
+      expect(agent().querySelector('[data-comment-content="agent-root"]')).toBeNull();
+      expect(within(agent()).getByText("Claude Agent")).toBeInTheDocument();
+
+      fireEvent.click(within(agent()).getByRole("button", { name: "Expand thread" }));
+      expect(agent().querySelector('[data-mc="comment-reply"]')).toBeTruthy();
+      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeNull();
+
+      fireEvent.click(within(agent()).getByRole("button", { name: "Expand comment" }));
+      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeTruthy();
+    });
+
+    it("folds non-reporter agent replies inside an open thread and toggles them on their own", async () => {
+      useCommentTimelineViewStore.setState({ reporterByIssue: { "issue-1": "" } });
+      mockApiObj.listTimeline.mockResolvedValue([
+        agentRoot("2026-01-17T00:00:00Z"),
+        comment("agent-reply", {
+          parent_id: "agent-root",
+          content: "Agent reply body",
+          created_at: "2026-01-18T00:00:00Z",
+          updated_at: "2026-01-18T00:00:00Z",
+        }),
+        humanRoot("2026-01-19T00:00:00Z"),
+      ]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+
+      const agent = () => card(container, "agent");
+      expect(within(agent()).getByText("1 reply")).toBeInTheDocument();
+
+      fireEvent.click(within(agent()).getByRole("button", { name: "Expand thread" }));
+      // Opening the thread reveals the reply's header, not its body: the
+      // reply starts folded on its own author preference.
+      expect(agent().querySelector('[data-mc="comment-reply"]')).toBeTruthy();
+      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeNull();
+      expect(within(agent()).getByText("Agent reply body")).toBeInTheDocument();
+      expect(within(agent()).getByRole("button", { name: "Expand comment" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+
+      fireEvent.click(within(agent()).getByRole("button", { name: "Expand comment" }));
+      expect(
+        agent().querySelector('[data-mc="comment-reply"] [data-comment-content="agent-reply"]'),
+      ).toBeTruthy();
+      expect(useCommentCollapseStore.getState().isExpanded("issue-1", "agent-reply")).toBe(true);
+
+      // Collapsing the root keeps the reply's own explicit open for the next
+      // time the thread opens; the two states are stored separately.
+      fireEvent.click(within(agent()).getByRole("button", { name: "Collapse thread" }));
+      expect(agent().querySelector('[data-mc="comment-reply"]')).toBeNull();
+      fireEvent.click(within(agent()).getByRole("button", { name: "Expand thread" }));
+      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeTruthy();
+
+      // The reply folds on its own without touching the root.
+      fireEvent.click(within(agent()).getByRole("button", { name: "Collapse comment" }));
+      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeNull();
+      expect(agent().querySelector('[data-comment-content="agent-root"]')).toBeTruthy();
+      expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "agent-reply")).toBe(true);
+    });
+
+    it("opens a deep-linked reply that starts folded", async () => {
+      useCommentTimelineViewStore.setState({ reporterByIssue: { "issue-1": "" } });
+      mockApiObj.listTimeline.mockResolvedValue([
+        agentRoot("2026-01-17T00:00:00Z"),
+        comment("reply-target", {
+          parent_id: "agent-root",
+          content: "Linked reply body",
+          created_at: "2026-01-17T01:00:00Z",
+          updated_at: "2026-01-17T01:00:00Z",
+        }),
+      ]);
+
+      const { container } = renderIssueDetailWithHighlight("reply-target");
+
+      await waitFor(() =>
+        expect(container.querySelector('[data-comment-content="reply-target"]')).not.toBeNull(),
+      );
+      expect(useCommentCollapseStore.getState().isExpanded("issue-1", "reply-target")).toBe(true);
+    });
   });
 
   // Comment cards are memoized so page state that has nothing to do with the
@@ -4801,7 +5034,11 @@ describe("IssueDetail (shared)", () => {
     async function openSubscriberPicker() {
       const heading = await screen.findByText("Activity");
       const header = heading.parentElement?.parentElement;
-      const trigger = header?.querySelector('[data-trigger="popover"]');
+      // The timeline's reporter control is also a popover in this header; the
+      // subscriber picker is the other one.
+      const trigger = header?.querySelector(
+        '[data-trigger="popover"]:not([data-timeline-reporter])',
+      );
       if (!trigger) throw new Error("subscriber picker trigger not found");
       fireEvent.click(trigger);
       return waitFor(() => {
@@ -4890,7 +5127,11 @@ describe("IssueDetail (shared)", () => {
     expect(await screen.findByText("Subscribe")).toBeTruthy();
     const header = (await screen.findByText("Activity")).parentElement?.parentElement;
     await waitFor(() => expect(header?.querySelector('[data-slot="avatar-group"]')).not.toBeNull());
-    expect(header?.querySelector('[data-trigger="popover"]')).toBeNull();
+    // The reporter control is a client-side reading preference, not a
+    // subscriber action, so it may stay; the subscriber picker must not.
+    expect(
+      header?.querySelector('[data-trigger="popover"]:not([data-timeline-reporter])'),
+    ).toBeNull();
     document.body.innerHTML = "";
   });
 

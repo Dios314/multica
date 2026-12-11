@@ -17,7 +17,10 @@ export type TimelineRowItem =
   | { kind: "activity-group"; id: string }
   | { kind: "activity-stream"; id: string };
 
-/** What the reader has folded: resolved threads they opened, threads they collapsed. */
+/**
+ * What the reader has folded: resolved threads they opened, and comments they
+ * collapsed (roots and replies alike).
+ */
 export interface TimelineFolds {
   expandedResolved: ReadonlySet<string>;
   collapsed: ReadonlySet<string>;
@@ -77,13 +80,16 @@ function threadContent(
   const foldedTo = resolution.kind === "reply" && !folds.expandedResolved.has(root.id) ? resolution.resolutionId : null;
   for (const row of orderVisibleThreadRows(root, replies, runs, foldedTo)) {
     if (!("run" in row)) {
-      if (!isDeletedComment(row)) add(row.id, row.id, row.content);
+      if (!isDeletedComment(row) && !folds.collapsed.has(row.id)) add(row.id, row.id, row.content);
       continue;
     }
     const reply = row.reply && !isDeletedComment(row.reply) && !isRunFailureNotice(row.reply, row.run.task)
       ? row.reply : undefined;
-    if (reply) add(reply.id, reply.id, reply.content);
-    else bodies.push(...runOutputBody(row.run, row.run.task.id));
+    if (reply) {
+      if (!folds.collapsed.has(reply.id)) add(reply.id, reply.id, reply.content);
+    } else {
+      bodies.push(...runOutputBody(row.run, row.run.task.id));
+    }
   }
   return { shape: "thread", bodies };
 }

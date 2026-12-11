@@ -21,7 +21,9 @@ import { IssueRelationsSection } from "./issue-blockers";
 import { IssueDuplicateBanner, isDuplicateIssue } from "./issue-duplicates";
 import {
   AlertTriangle,
+  Bot,
   CalendarClock,
+  Check,
   FolderKanban,
   CalendarDays,
   ChevronDown,
@@ -36,6 +38,7 @@ import {
   SlidersHorizontal,
   Tag,
   Unlink,
+  UserRound,
   Users,
   ArrowUpRight,
 } from "@multica/ui/icons";
@@ -179,11 +182,12 @@ import { projectDetailOptions } from "@multica/core/projects/queries";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { issueLabelsOptions } from "@multica/core/labels";
 import { propertyListOptions } from "@multica/core/properties";
-import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
+import { memberListOptions, agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import {
   selectExpandedResolved,
   useCommentCollapseStore,
   useCommentComposerStore,
+  useCommentTimelineViewStore,
   useRecentIssuesStore,
   useResolvedExpandStore,
   useSubIssuesCollapseStore,
@@ -474,6 +478,8 @@ function shallowEqualEntries(a: TimelineEntry[], b: TimelineEntry[]): boolean {
 }
 
 const EMPTY_COLLAPSED_IDS: string[] = [];
+const EMPTY_EXPANDED_IDS: string[] = [];
+const EMPTY_COLLAPSED_SET: ReadonlySet<string> = new Set();
 
 // Flat per-item shape consumed by <Virtuoso>. Virtuoso needs a flat array
 // where each entry is one rendered row; we keep the grouping logic from
@@ -1268,6 +1274,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const wsId = useWorkspaceId();
   const { data: members = [] } = useQuery(memberListOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  // Only the assigned squad's leader can be a reporter candidate; the query
+  // is cached workspace-wide and already primed by the presence prefetch.
+  const { data: squads = [] } = useQuery(squadListOptions(wsId));
   // A guest (MUL-9420) reads and comments; it edits nothing and sees no runs.
   const guest = useIsGuest(wsId);
   // Workspace owners and admins moderate any comment authored by anyone
@@ -1718,6 +1727,67 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     previousCommentRuns.current = next.runs;
     return next;
   }, [commentTasks, timeline]);
+  // Per-issue comment view preferences. The reporter defaults to the agent
+  // responsible for the issue (assignee agent or the assigned squad's leader)
+  // and can be overridden or cleared. An absent reporter preference means
+  // "follow the assignee"; "" means the reader explicitly chose no reporter,
+  // so every agent comment collapses.
+  const reporterPreference = useCommentTimelineViewStore((s) => s.reporterByIssue[id]);
+  const setReporterPreference = useCommentTimelineViewStore((s) => s.setReporter);
+  const defaultReporterId = useMemo(() => {
+    if (!issue) return null;
+    if (issue.assignee_type === "agent" && issue.assignee_id) return issue.assignee_id;
+    if (issue.assignee_type === "squad" && issue.assignee_id) {
+      return squads.find((squad) => squad.id === issue.assignee_id)?.leader_id ?? null;
+    }
+    return null;
+  }, [issue, squads]);
+  const reporterId = reporterPreference === undefined
+    ? defaultReporterId
+    : reporterPreference || null;
+  // Every agent that took part in the discussion, plus whoever is responsible
+  // for the issue. Only existing agents are offered: the reporter is a display
+  // preference, not a new assignment.
+  const reporterCandidates = useMemo(() => {
+    const byId = new Map<string, string>();
+    const add = (agentId: string | null | undefined) => {
+      if (!agentId || byId.has(agentId)) return;
+      const known = agents.find((agent) => agent.id === agentId);
+      byId.set(agentId, known?.name ?? getActorName("agent", agentId));
+    };
+    add(reporterId);
+    add(defaultReporterId);
+    if (issue?.assignee_type === "agent") add(issue.assignee_id);
+    if (issue?.assignee_type === "squad" && issue.assignee_id) {
+      add(squads.find((squad) => squad.id === issue.assignee_id)?.leader_id);
+    }
+    for (const entry of displayTimeline) {
+      if (entry.type === "comment" && entry.actor_type === "agent") add(entry.actor_id);
+    }
+    return [...byId].map(([agentId, name]) => ({ id: agentId, name }));
+  }, [reporterId, defaultReporterId, issue, squads, agents, displayTimeline, getActorName]);
+  const reporterName = reporterId
+    ? reporterCandidates.find((candidate) => candidate.id === reporterId)?.name ??
+      getActorName("agent", reporterId)
+    : null;
+  const [reporterPickerOpen, setReporterPickerOpen] = useState(false);
+  // Non-reporter agent comments start collapsed — thread roots and in-thread
+  // replies alike. Pinned and resolved comments keep their existing
+  // presentation: pinned because the reader asked for them to stay visible,
+  // resolved because they already fold to a bar. A pending optimistic comment
+  // stays open so its send state is visible.
+  const defaultCollapsedCommentIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of displayTimeline) {
+      if (entry.type !== "comment") continue;
+      if (entry.actor_type !== "agent") continue;
+      if (reporterId && entry.actor_id === reporterId) continue;
+      if (entry.pinned_at || entry.resolved_at || isDeletedComment(entry)) continue;
+      if (entry.optimistic_status) continue;
+      ids.add(entry.id);
+    }
+    return ids;
+  }, [displayTimeline, reporterId]);
   // Scope entering run IDs per thread and reuse unchanged Sets so a new run in
   // one thread never busts React.memo on sibling CommentCards.
   const prevThreadEnteringRef = useRef(new Map<string, ReadonlySet<string>>());
@@ -1913,17 +1983,36 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const virtualTimelineRef = useRef<HTMLDivElement>(null);
   const collapsedThreadIds = useCommentCollapseStore((s) => s.collapsedByIssue[id] ?? EMPTY_COLLAPSED_IDS);
+  const explicitlyExpandedThreadIds = useCommentCollapseStore((s) => s.expandedByIssue[id] ?? EMPTY_EXPANDED_IDS);
+  // The set every height estimate must see: user-collapsed comments plus the
+  // reporter preference's default, minus comments the reader has explicitly
+  // opened.
+  const effectiveCollapsedCommentIds = useMemo<ReadonlySet<string>>(() => {
+    const explicit = new Set(explicitlyExpandedThreadIds);
+    const set = new Set(collapsedThreadIds);
+    for (const commentId of defaultCollapsedCommentIds) {
+      if (!explicit.has(commentId)) set.add(commentId);
+    }
+    return set;
+  }, [collapsedThreadIds, explicitlyExpandedThreadIds, defaultCollapsedCommentIds]);
   const findUnits = useMemo(() => {
     let built: TimelineFindUnit[] | null = null;
-    const folds = { expandedResolved, collapsed: new Set(collapsedThreadIds) };
+    // Find searches collapsed comments too: a match there expands its thread
+    // and reply on reveal, so folding never makes text unreachable.
+    const folds = { expandedResolved, collapsed: EMPTY_COLLAPSED_SET };
     return () => (built ??= buildTimelineFindUnits(items, timelineView.threadReplies, commentRuns, folds));
-  }, [items, timelineView.threadReplies, commentRuns, expandedResolved, collapsedThreadIds]);
+  }, [items, timelineView.threadReplies, commentRuns, expandedResolved]);
   const [findReveal, setFindReveal] = useState<{ unit: TimelineFindUnit; done: () => void } | null>(null);
   const revealFindUnit = useCallback((unit: TimelineFindUnit, done: () => void) => {
+    // Open the enclosing thread and the matched reply before the landing
+    // effect measures, so the match has a body to land on.
+    const collapse = useCommentCollapseStore.getState();
+    if (unit.rootId) collapse.setOpen(id, unit.rootId, true);
+    if (unit.commentId && unit.commentId !== unit.rootId) collapse.setOpen(id, unit.commentId, true);
     const request = { unit, done };
     setFindReveal(request);
     return () => setFindReveal((current) => (current === request ? null : current));
-  }, []);
+  }, [id]);
   const readerOpen = useCommentBodyFoldStore((s) => s.activeReaderCommentId !== null);
   const revealCollapsedCommentBody = useCallback((commentId: string) => {
     useCommentBodyFoldStore.getState().expand(commentId, { instant: true });
@@ -2085,7 +2174,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       items,
       timelineView.threadReplies,
       commentRuns,
-      { expandedResolved, collapsed: new Set(collapsedThreadIds) },
+      { expandedResolved, collapsed: effectiveCollapsedCommentIds },
       {
         charsPerLine: timelineCharsPerLine(scrollContainerWidth),
         activityLines: (itemId) => {
@@ -2110,7 +2199,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       },
     );
   }, [timelineMeasured, scrollContainerWidth, items, timelineView.threadReplies, commentRuns, expandedResolved,
-    collapsedThreadIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, activityStreamRows, showOlderActivityStream]);
+    effectiveCollapsedCommentIds, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, lastActivityGroupId, activityStreamRows, showOlderActivityStream]);
   // Whether Virtuoso can place a row by index. Without estimates it needs one
   // measured row first: the timeline is scrolled into view to get it. With
   // estimates it already can, and that detour would mount the top of the
@@ -2259,6 +2348,11 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // scrollIntoView, which also scrolls the desktop shell (#3929).
   const jumpToComment = useCallback(
     (commentId: string) => {
+      // A jump to a reply is an explicit open: it may start folded by the
+      // reporter preference.
+      if (replyToRoot.has(commentId)) {
+        useCommentCollapseStore.getState().setOpen(id, commentId, true);
+      }
       const el = document.getElementById(`comment-${commentId}`);
       const container = scrollContainerEl;
       if (!el || !container) return;
@@ -2267,7 +2361,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       container.scrollTop = Math.max(0, container.scrollTop + (e.top - c.top) - 16);
       flashJumpTarget(commentId);
     },
-    [scrollContainerEl, flashJumpTarget],
+    [id, replyToRoot, scrollContainerEl, flashJumpTarget],
   );
   const jumpToThread = useCallback(
     (threadId: string) => {
@@ -2294,7 +2388,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const root = rootItem && "entry" in rootItem ? rootItem.entry : undefined;
       if (!rootId || !root) return;
       const collapse = useCommentCollapseStore.getState();
-      if (collapse.isCollapsed(id, rootId)) collapse.toggle(id, rootId);
+      collapse.setOpen(id, rootId, true);
+      // The reply itself may start folded by the reporter preference.
+      collapse.setOpen(id, replyId, true);
       if (!expandedResolved.has(rootId)) {
         const resolution = deriveThreadResolution(root, timelineView.threadReplies.get(rootId) ?? EMPTY_REPLIES);
         if (resolution.kind === "root" || (resolution.kind === "reply" && resolution.resolutionId !== replyId)) {
@@ -2373,7 +2469,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           toggleResolvedExpand(commentId, true);
         }
         const collapse = useCommentCollapseStore.getState();
-        if (collapse.isCollapsed(id, commentId)) collapse.toggle(id, commentId);
+        collapse.setOpen(id, commentId, true);
       }
       if (effectiveTimelineFilter === "activity") {
         setTimelineFilter("all");
@@ -2461,7 +2557,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
       const headsThread = run.hasReply && run.commentId === rootItem.id;
       if (root && !headsThread) {
         const collapse = useCommentCollapseStore.getState();
-        if (collapse.isCollapsed(id, root.id)) collapse.toggle(id, root.id);
+        collapse.setOpen(id, root.id, true);
+        if (run.hasReply && run.commentId) collapse.setOpen(id, run.commentId, true);
       }
       if (
         root && !expandedResolved.has(root.id) &&
@@ -2757,8 +2854,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     const targetId = highlightTargetId ?? highlightCommentId;
     const rootId = highlightRootId ?? targetId;
     const collapse = useCommentCollapseStore.getState();
-    if (collapse.isCollapsed(id, rootId)) collapse.toggle(id, rootId);
     if (rootId) {
+      collapse.setOpen(id, rootId, true);
+      // A reply target may itself start folded; the landing needs its body.
+      if (replyToRoot.has(targetId)) collapse.setOpen(id, targetId, true);
       // Root resolved → the whole thread is a folded bar.
       const rootItem = items[targetIdx];
       if (rootItem?.kind === "resolved-bar" || (rootItem?.kind === "run" && rootItem.entry?.resolved_at && !expandedResolved.has(rootId))) {
@@ -2856,7 +2955,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         interruptedLandingRef.current = highlightCommentId;
       }
     };
-  }, [highlightCommentId, highlightTargetId, highlightProcessGroupId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, activityStreamRows, showOlderActivityStream, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
+  }, [highlightCommentId, highlightTargetId, highlightProcessGroupId, highlightRequestToken, activeDeliverableJump, id, writeViewState, allItems, items, activityStreamRows, showOlderActivityStream, targetIdx, scrollContainerEl, highlightRootId, effectiveTimelineFilter, lastActivityGroupId, expandedActivityIds, collapsedActivityIds, showOlderActivityIds, expandActivityBlock, expandedResolved, timelineView, replyToRoot, toggleResolvedExpand, timelineSized, timelineLoading, commentTasksLoading, flashJumpTarget, releaseLandingOverscan, releaseLandingChrome]);
 
   // Land on the comment in-page find stepped to, the way a deep link lands.
   useEffect(() => {
@@ -3725,6 +3824,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           highlightedId={highlightedId}
           commentProps={reply ? {
             issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: runReplies,
+            defaultCollapsedIds: defaultCollapsedCommentIds,
             currentUserId: user?.id, canModerate: canModerateComments, onReply: submitReply,
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
@@ -3764,6 +3864,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             enteringRunIds={enteringRunIdsByThread.get(item.id)}
             entry={item.entry}
             replies={cardReplies}
+            defaultCollapsedIds={defaultCollapsedCommentIds}
             currentUserId={user?.id}
             canModerate={canModerateComments}
             onReply={submitReply}
@@ -4531,6 +4632,77 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                       );
                     })}
                   </div>
+                )}
+                {reporterCandidates.length > 0 && (
+                  <Popover open={reporterPickerOpen} onOpenChange={setReporterPickerOpen}>
+                    <PopoverTrigger
+                      aria-label={
+                        reporterName
+                          ? t(($) => $.timeline.reporter_named, { name: reporterName })
+                          : t(($) => $.timeline.reporter_none)
+                      }
+                      data-timeline-reporter
+                      className="inline-flex max-w-56 items-center gap-1.5 rounded-md px-2 py-1 text-caption font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+                    >
+                      <Bot className="size-3.5 shrink-0" />
+                      <span className="truncate">
+                        {reporterName
+                          ? t(($) => $.timeline.reporter_named, { name: reporterName })
+                          : t(($) => $.timeline.reporter_none)}
+                      </span>
+                      <ChevronDown className="size-3 shrink-0 opacity-70" />
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="start"
+                      data-testid="timeline-reporter-popover"
+                      className="w-64 p-1"
+                    >
+                      <p className="px-2 pb-1 pt-1.5 text-micro font-medium uppercase tracking-wide text-muted-foreground">
+                        {t(($) => $.timeline.reporter_label)}
+                      </p>
+                      {reporterCandidates.map((candidate) => (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          onClick={() => {
+                            setReporterPreference(id, candidate.id);
+                            setReporterPickerOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-caption text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                        >
+                          <Check
+                            className={cn(
+                              "size-3.5 shrink-0",
+                              reporterId === candidate.id ? "opacity-100" : "opacity-0",
+                            )}
+                          />
+                          <Bot className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate">{candidate.name}</span>
+                        </button>
+                      ))}
+                      <div className="my-1 h-px bg-border" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReporterPreference(id, null);
+                          setReporterPickerOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-caption text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                      >
+                        <Check
+                          className={cn(
+                            "size-3.5 shrink-0",
+                            reporterId === null ? "opacity-100" : "opacity-0",
+                          )}
+                        />
+                        <UserRound className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{t(($) => $.timeline.reporter_none)}</span>
+                      </button>
+                      <p className="px-2 pb-1 pt-1.5 text-micro leading-snug text-muted-foreground">
+                        {t(($) => $.timeline.reporter_hint)}
+                      </p>
+                    </PopoverContent>
+                  </Popover>
                 )}
               </div>
               <div className="flex items-center gap-2">

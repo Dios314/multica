@@ -1184,7 +1184,7 @@ describe("SearchCommand", () => {
       await user.type(input(), "fold");
       await user.click(await rowText("Fold all comments"));
 
-      await waitFor(() => expect(mockCommentCollapseAll).toHaveBeenCalledWith("issue-1", ["root-1", "root-2"]));
+      await waitFor(() => expect(mockCommentCollapseAll).toHaveBeenCalledWith("issue-1", ["root-1", "reply-1", "root-2"]));
       expect(mockResolvedCollapseAll).toHaveBeenCalledWith("issue-1");
       expect(mockCommentExpandAll).not.toHaveBeenCalled();
     });
@@ -1201,7 +1201,7 @@ describe("SearchCommand", () => {
       await user.type(input(), "unfold");
       await user.click(await rowText("Unfold all comments"));
 
-      await waitFor(() => expect(mockCommentExpandAll).toHaveBeenCalledWith("issue-1"));
+      await waitFor(() => expect(mockCommentExpandAll).toHaveBeenCalledWith("issue-1", ["root-1", "root-2", "root-3", "reply-3"]));
       expect(mockResolvedExpandAll).toHaveBeenCalledWith("issue-1", ["root-2", "root-3"]);
       expect(mockCommentCollapseAll).not.toHaveBeenCalled();
     });

@@ -191,7 +191,16 @@ interface CommentCardProps {
   latestCommentId?: string;
   /** ID of the deep-link / Inbox target comment (only passed when inside this thread). */
   deepLinkTargetId?: string;
+  /**
+   * Comments that start collapsed because their author is an agent other than
+   * the issue's reporter — thread roots and in-thread replies alike. An
+   * explicit open is remembered in the collapse store, so it survives
+   * virtualization remounts.
+   */
+  defaultCollapsedIds?: ReadonlySet<string>;
 }
+
+const EMPTY_DEFAULT_COLLAPSED_IDS: ReadonlySet<string> = new Set();
 
 // Shared delete confirmation dialog
 
@@ -913,6 +922,7 @@ function CommentRow({
   onDiscardPendingComment,
   hasDraftAnnotations = false,
   exemptFromAutoFold = false,
+  defaultCollapsed = false,
 }: {
   runHeader?: ReactNode;
   runMetadata?: ReactNode;
@@ -946,6 +956,8 @@ function CommentRow({
   hasDraftAnnotations?: boolean;
   /** True when this comment is exempt from automatic folding (latest, deep-link, pinned). */
   exemptFromAutoFold?: boolean;
+  /** The reply starts folded to its header (non-reporter agent author). */
+  defaultCollapsed?: boolean;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -960,6 +972,24 @@ function CommentRow({
   const rowElRef = useRef<HTMLDivElement | null>(null);
   const openSelfReader = onOpenReader ? () => onOpenReader(entry.id) : undefined;
 
+  const isOptimisticEntry = entry.optimistic_status === "pending" || entry.optimistic_status === "failed";
+  // A reply folds independently of its root: the store keys state on this
+  // comment's id, so opening a thread never opens its replies and vice versa.
+  const isCollapsed = useCommentCollapseStore((s) => s.isCollapsed(issueId, entry.id));
+  const isExplicitlyExpanded = useCommentCollapseStore((s) => s.isExpanded(issueId, entry.id));
+  const setCollapsed = useCommentCollapseStore((s) => s.setOpen);
+  const rowOpen = isOptimisticEntry || (!isCollapsed && (!defaultCollapsed || isExplicitlyExpanded));
+  const toggleLabel = rowOpen ? t(($) => $.comment.collapse_comment) : t(($) => $.comment.expand_comment);
+  const contentPreview = (entry.content ?? "").replace(/\n/g, " ").slice(0, 80);
+  const handleRowToggle = () => {
+    if (rowOpen) {
+      anchorCommentTopOnCollapse(entry.id, rowElRef.current);
+      setCollapsed(issueId, entry.id, false);
+    } else {
+      setCollapsed(issueId, entry.id, true);
+    }
+  };
+
   const edit = useEditAttachmentState(issueId, entry, onEdit);
   const showHeaderCollapse =
     autoFoldEnabled &&
@@ -968,8 +998,6 @@ function CommentRow({
     (isBodyExpanded || ((hasDraftAnnotations || exemptFromAutoFold) && !isBodyManuallyCollapsed));
 
   const isPendingEntry = entry.optimistic_status === "pending";
-  const isFailedEntry = entry.optimistic_status === "failed";
-  const isOptimisticEntry = isPendingEntry || isFailedEntry;
 
   const isOwn = entry.actor_type === "member" && entry.actor_id === currentUserId;
   // A message that steered a run is part of that run's input: it cannot be
@@ -1083,7 +1111,14 @@ function CommentRow({
           </span>
         )}
 
+        {!rowOpen && contentPreview && (
+          <span className="min-w-0 flex-1 truncate text-label text-muted-foreground">
+            {contentPreview}
+          </span>
+        )}
+
         {!isOptimisticEntry && <div data-comment-actions className="ml-auto flex shrink-0 items-center gap-0.5">
+          {rowOpen && <>
           {showHeaderCollapse && (
             <DeferredTooltip
               content={t(($) => $.comment.fold.collapse_body)}
@@ -1162,11 +1197,28 @@ function CommentRow({
             onConfirm={() => onDelete(entry.id)}
             hasReplies={hasReplies}
           />
+          </>}
+          <DeferredTooltip
+            content={toggleLabel}
+            trigger={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={toggleLabel}
+                aria-expanded={rowOpen}
+                onClick={handleRowToggle}
+                className={commentActionClassName}
+              >
+                <ChevronRight aria-hidden className={cn("h-3.5 w-3.5 transition-transform motion-reduce:transition-none", rowOpen && "rotate-90")} />
+              </Button>
+            }
+          />
         </div>}
       </StickyHeaderShell>
       {replyTo && <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3 pb-1.5">{replyTo}</div>}
 
-      {edit.editing ? (
+      {rowOpen && (edit.editing ? (
         <div
           {...edit.dropZoneProps}
           className="relative pl-12 pr-4 max-md:pl-3 max-md:pr-3 pt-1"
@@ -1288,9 +1340,9 @@ function CommentRow({
             className="pl-12 pr-4 max-md:pl-3 max-md:pr-3"
           />
         </>
-      )}
-      <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">{runMetadata}</div>
-      {!edit.editing && !isOptimisticEntry && <ReactionBar
+      ))}
+      {rowOpen && <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3">{runMetadata}</div>}
+      {rowOpen && !edit.editing && !isOptimisticEntry && <ReactionBar
         reactions={reactions}
         showPicker={false}
         currentUserId={currentUserId}
@@ -1390,6 +1442,7 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
         <CommentCard {...commentProps} runs={commentProps.runs ?? [run]} runViewState={viewState} />
       ) : (
         <CommentRow {...commentProps}
+          defaultCollapsed={!!reply && !!commentProps.defaultCollapsedIds?.has(reply.id)}
           isHighlighted={commentProps.highlightedCommentId === reply?.id}
           isResolution={!!reply?.resolved_at}
           replyTo={replyTo}
@@ -1444,6 +1497,7 @@ function CommentCardImpl({
   highlightedCommentId,
   latestCommentId,
   deepLinkTargetId,
+  defaultCollapsedIds = EMPTY_DEFAULT_COLLAPSED_IDS,
 }: CommentCardProps) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -1495,9 +1549,11 @@ function CommentCardImpl({
     onOpen: () => { if (replyFolded) onResolvedExpandChange?.(entry.id, true); },
     onRevealCollapsed: (commentId) => expandBody(commentId, { instant: true }),
   });
+  const defaultCollapsed = defaultCollapsedIds.has(entry.id);
   const isCollapsed = useCommentCollapseStore((s) => s.isCollapsed(issueId, entry.id));
-  const toggleCollapse = useCommentCollapseStore((s) => s.toggle);
-  const open = !isCollapsed;
+  const isExplicitlyExpanded = useCommentCollapseStore((s) => s.isExpanded(issueId, entry.id));
+  const setCollapsed = useCommentCollapseStore((s) => s.setOpen);
+  const open = !isCollapsed && (!defaultCollapsed || isExplicitlyExpanded);
   // One-shot WAAPI reveal on explicit user toggles only — Virtuoso scroll
   // remounts stay completely still.
   const bodyRevealRef = useRef<HTMLDivElement>(null);
@@ -1506,8 +1562,8 @@ function CommentCardImpl({
   const userExpandedRepliesRef = useRef(false);
   const handleToggle = useCallback(() => {
     userToggledOpenRef.current = true;
-    toggleCollapse(issueId, entry.id);
-  }, [toggleCollapse, issueId, entry.id]);
+    setCollapsed(issueId, entry.id, !open);
+  }, [setCollapsed, issueId, entry.id, open]);
   useLayoutEffect(() => {
     if (!userToggledOpenRef.current) return;
     userToggledOpenRef.current = false;
@@ -1533,7 +1589,7 @@ function CommentCardImpl({
   const replyBoxRef = useRef<ReplyInputHandle>(null);
   const revealReplyBox = () => {
     if (replyFolded) onResolvedExpandChange?.(entry.id, true);
-    if (!open) toggleCollapse(issueId, entry.id);
+    if (!open) setCollapsed(issueId, entry.id, true);
   };
   const focusReply = () => {
     revealReplyBox();
@@ -1602,6 +1658,7 @@ function CommentCardImpl({
       commentProps={row.reply ? {
         issueId, entry: row.reply, replies: [], currentUserId, canModerate, onReply, onEdit, onDelete,
         onToggleReaction, onCreateSubIssue, onResolveToggle, onPinToggle, pinLimitReached, onCopyLink, highlightedCommentId, enteringRunIds,
+        defaultCollapsedIds,
       } : undefined} />
   ) : renderReply(row, managedAnchor);
 
@@ -1626,6 +1683,7 @@ function CommentCardImpl({
             runMetadata={renderRuns(reply.id)}
             currentUserId={currentUserId}
             canModerate={canModerate}
+            defaultCollapsed={defaultCollapsedIds.has(reply.id)}
             isResolution={reply.id === replyResolutionId}
             isHighlighted={highlightedCommentId === reply.id}
             hasReplies={repliedToIds.has(reply.id)}
