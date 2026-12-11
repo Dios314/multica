@@ -1,4 +1,10 @@
 export const COMPOSIO_MCP_APPS_FLAG = "composio_mcp_apps";
+// The newest/oldest comment sort control (custom.5/custom.6). Off unless the
+// server publishes it: the timeline renders oldest-first and the control is
+// hidden. The sort implementation and the newest-first thread head row stay
+// in the codebase, so publishing this flag restores the feature without a
+// client change.
+export const COMMENT_TIMELINE_SORT_FLAG = "comment_timeline_sort";
 export const PLUGINS_V1_FLAG = "plugins_v1";
 export const BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG =
   "billing_workspace_subscriptions";

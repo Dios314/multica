@@ -148,7 +148,7 @@ import { PullRequestsSection } from "./pull-requests-section";
 import { IssueEnvironmentsSection } from "./issue-environments-section";
 import { useGitHubSettings } from "@multica/core/github";
 import { useFeatureEnabled } from "@multica/core/config";
-import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
+import { COMMENT_TIMELINE_SORT_FLAG, PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
 import { DeliverablesSection } from "./deliverables/deliverables-section";
 import { IssueAppsSection } from "./issue-apps-section";
 import { DeliverablesOverview } from "./deliverables/deliverables-overview";
@@ -239,6 +239,10 @@ import { useIssueTimelineAnchor } from "../hooks/use-issue-timeline-anchor";
 import { revealTimelineList, scrollToTimelineComment } from "../utils/scroll-to-timeline-comment";
 import { buildTimelineFindUnits, type TimelineFindUnit } from "../utils/timeline-find-units";
 import { estimateTimelineItemHeights, timelineCharsPerLine } from "../utils/timeline-height-estimates";
+import {
+  COMMENT_TIMELINE_SORT_DEFAULT_ENABLED,
+  resolveCommentTimelineSort,
+} from "../utils/comment-timeline-sort";
 import { useJumpToLatest } from "../hooks/use-jump-to-latest";
 import { useNewCommentsWhileAway } from "../hooks/use-new-comments-while-away";
 import { useInPageFind } from "../hooks/use-in-page-find";
@@ -1745,7 +1749,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   const sortPreference = useCommentTimelineViewStore((s) => s.sortByIssue[id]);
   const setReporterPreference = useCommentTimelineViewStore((s) => s.setReporter);
   const setSortPreference = useCommentTimelineViewStore((s) => s.setSort);
-  const commentSort = sortPreference ?? "newest";
+  // Central switch for the newest/oldest feature. Off unless the server
+  // publishes the flag: the control is hidden and every sort-dependent path
+  // below resolves to "oldest", ignoring a stored "newest" preference.
+  const commentSortEnabled = useFeatureEnabled(
+    COMMENT_TIMELINE_SORT_FLAG,
+    COMMENT_TIMELINE_SORT_DEFAULT_ENABLED,
+  );
+  const commentSort = resolveCommentTimelineSort(commentSortEnabled, sortPreference);
   const defaultReporterId = useMemo(() => {
     if (!issue) return null;
     if (issue.assignee_type === "agent" && issue.assignee_id) return issue.assignee_id;
@@ -4678,37 +4689,39 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                     })}
                   </div>
                 )}
-                <div
-                  role="group"
-                  aria-label={t(($) => $.timeline.sort_label)}
-                  data-timeline-sort
-                  className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
-                >
-                  {(
-                    [
-                      { value: "newest" as const, label: t(($) => $.timeline.sort_newest) },
-                      { value: "oldest" as const, label: t(($) => $.timeline.sort_oldest) },
-                    ] as const
-                  ).map((option) => {
-                    const active = commentSort === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => handleCommentSortChange(option.value)}
-                        className={cn(
-                          "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                          active
-                            ? "bg-surface text-foreground shadow-surface"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {commentSortEnabled && (
+                  <div
+                    role="group"
+                    aria-label={t(($) => $.timeline.sort_label)}
+                    data-timeline-sort
+                    className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+                  >
+                    {(
+                      [
+                        { value: "newest" as const, label: t(($) => $.timeline.sort_newest) },
+                        { value: "oldest" as const, label: t(($) => $.timeline.sort_oldest) },
+                      ] as const
+                    ).map((option) => {
+                      const active = commentSort === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleCommentSortChange(option.value)}
+                          className={cn(
+                            "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            active
+                              ? "bg-surface text-foreground shadow-surface"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 {reporterCandidates.length > 0 && (
                   <Popover open={reporterPickerOpen} onOpenChange={setReporterPickerOpen}>
                     <PopoverTrigger

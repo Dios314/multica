@@ -29,6 +29,8 @@ import { useSubIssuesCollapseStore } from "@multica/core/issues/stores/sub-issue
 import { configureShortcutPlatform } from "@multica/core/shortcuts";
 import { useAppearanceStore } from "@multica/core/appearance";
 import { useInboxSelectionStore } from "@multica/core/inbox/selection-store";
+import { configStore } from "@multica/core/config";
+import { COMMENT_TIMELINE_SORT_FLAG } from "@multica/core/feature-flags";
 
 const TEST_RESOURCES = { en: { agents: enAgents, common: enCommon, inbox: enInbox, issues: enIssues } };
 
@@ -698,6 +700,10 @@ beforeEach(() => {
   useCommentBodyFoldStore.getState().reset();
   useCommentComposerStore.setState({ autoFoldLongComments: false });
   usePendingCommentsStore.getState().reset();
+  // The sort feature is off by default. Most cases here cover behavior that
+  // predates the gate, so enable it; the gate-off cases override this before
+  // rendering.
+  configStore.getState().setFeatureFlags({ [COMMENT_TIMELINE_SORT_FLAG]: true });
 });
 
 // Mock modals
@@ -1937,6 +1943,44 @@ describe("IssueDetail (shared)", () => {
     expect(scrollIntoViewSpy).not.toHaveBeenCalled();
   });
 
+  it("aligns a posted comment above the composer when the sort feature is off", async () => {
+    configStore.getState().setFeatureFlags({ [COMMENT_TIMELINE_SORT_FLAG]: false });
+    mockApiObj.createComment.mockResolvedValue({
+      id: "comment-new-off",
+      issue_id: "issue-1",
+      content: "A new update",
+      author_type: "member",
+      author_id: "user-1",
+      parent_id: null,
+      type: "comment",
+      created_at: "2026-08-13T00:00:00Z",
+      updated_at: "2026-08-13T00:00:00Z",
+    });
+    renderIssueDetail();
+
+    await screen.findByText("Implement authentication");
+    fireEvent.click(screen.getByTestId("comment-composer-shell"));
+    const editor = await screen.findByPlaceholderText("Leave a comment...");
+    fireEvent.change(editor, { target: { value: "A new update" } });
+    const composer = editor.closest<HTMLElement>("[aria-busy], .relative.flex.flex-col.rounded-lg")!;
+    fireEvent.click(within(composer).getByRole("button", { name: "Send" }));
+
+    // With the sort feature off the list stays oldest-first, so the posted
+    // comment is at the end and aligns above the composer.
+    await waitFor(() => expect(scrollToIndexSpy).toHaveBeenCalledTimes(2));
+    expect(scrollToIndexSpy).toHaveBeenNthCalledWith(1, {
+      index: expect.any(Number),
+      align: "end",
+      offset: 0,
+    });
+    expect(scrollToIndexSpy).toHaveBeenNthCalledWith(2, {
+      index: expect.any(Number),
+      align: "end",
+      offset: 0,
+    });
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+  });
+
   it("keeps metadata collapsed by default when the bag has keys", async () => {
     mockApiObj.getIssue.mockResolvedValue({
       ...mockIssue,
@@ -2731,6 +2775,93 @@ describe("IssueDetail (shared)", () => {
         "aria-pressed",
         "false",
       );
+    });
+
+    it("hides the sort control and renders oldest first when the feature is off", async () => {
+      configStore.getState().setFeatureFlags({ [COMMENT_TIMELINE_SORT_FLAG]: false });
+      // A historical "newest" preference must be ignored, not rewritten.
+      useCommentTimelineViewStore.setState({ sortByIssue: { "issue-1": "newest" } });
+      mockApiObj.listTimeline.mockResolvedValue([humanRoot(), agentRoot()]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+
+      expect(container.querySelector("[data-timeline-sort]")).toBeNull();
+      await waitFor(() => expect(rootOrder(container)).toEqual(["human-root", "agent-root"]));
+      expect(useCommentTimelineViewStore.getState().sortByIssue["issue-1"]).toBe("newest");
+      expect(mockApiObj.listTimeline).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps thread replies chronological with no hoisted head when the feature is off", async () => {
+      configStore.getState().setFeatureFlags({ [COMMENT_TIMELINE_SORT_FLAG]: false });
+      useCommentTimelineViewStore.setState({ sortByIssue: { "issue-1": "newest" } });
+      mockApiObj.listTimeline.mockResolvedValue([
+        agentRoot("2026-01-17T00:00:00Z"),
+        comment("reply-old", {
+          parent_id: "agent-root",
+          content: "Older reply",
+          created_at: "2026-01-17T01:00:00Z",
+          updated_at: "2026-01-17T01:00:00Z",
+        }),
+        comment("reply-new", {
+          parent_id: "agent-root",
+          content: "Newer reply",
+          created_at: "2026-01-17T02:00:00Z",
+          updated_at: "2026-01-17T02:00:00Z",
+        }),
+      ]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Agent progress report");
+
+      const agent = () => card(container, "agent");
+      const replyOrder = () =>
+        Array.from(agent().querySelectorAll('[data-mc="comment-reply"]')).map((el) =>
+          el.textContent?.includes("Newer reply") ? "newer" : "older",
+        );
+      await waitFor(() => expect(replyOrder()).toEqual(["older", "newer"]));
+      expect(agent().querySelector("[data-thread-head]")).toBeNull();
+
+      // The root still leads its thread; the newest reply is not hoisted.
+      const rootContent = agent().querySelector('[data-comment-content="agent-root"]')!;
+      const firstReply = agent().querySelector('[data-mc="comment-reply"]')!;
+      expect(
+        rootContent.compareDocumentPosition(firstReply) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("keeps reporter-based folding and per-reply folding when the feature is off", async () => {
+      configStore.getState().setFeatureFlags({ [COMMENT_TIMELINE_SORT_FLAG]: false });
+      useCommentTimelineViewStore.setState({
+        reporterByIssue: { "issue-1": "" },
+        sortByIssue: { "issue-1": "newest" },
+      });
+      mockApiObj.listTimeline.mockResolvedValue([
+        humanRoot(),
+        agentRoot("2026-01-17T00:00:00Z"),
+        comment("agent-reply", {
+          parent_id: "agent-root",
+          content: "Agent reply body",
+          created_at: "2026-01-18T00:00:00Z",
+          updated_at: "2026-01-18T00:00:00Z",
+        }),
+      ]);
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Human opening note");
+
+      const agent = () => card(container, "agent");
+      // Non-reporter agent roots and replies start folded.
+      expect(agent().querySelector('[data-comment-content="agent-root"]')).toBeNull();
+      expect(within(agent()).getByText("Claude Agent")).toBeInTheDocument();
+      expect(container.querySelector("[data-timeline-sort]")).toBeNull();
+
+      fireEvent.click(within(agent()).getByRole("button", { name: "Expand thread" }));
+      expect(agent().querySelector('[data-mc="comment-reply"]')).toBeTruthy();
+      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeNull();
+
+      fireEvent.click(within(agent()).getByRole("button", { name: "Expand comment" }));
+      expect(agent().querySelector('[data-comment-content="agent-reply"]')).toBeTruthy();
     });
 
     it("folds non-reporter agent replies inside an open thread and toggles them on their own", async () => {

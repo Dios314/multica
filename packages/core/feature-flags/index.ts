@@ -19,6 +19,7 @@ export { StaticProvider } from "./static-provider";
 export { ChainProvider } from "./chain-provider";
 export {
   BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG,
+  COMMENT_TIMELINE_SORT_FLAG,
   COMPOSIO_MCP_APPS_FLAG,
   DASHBOARD_HISTORY_365D_FLAG,
   PLUGINS_V1_FLAG,
