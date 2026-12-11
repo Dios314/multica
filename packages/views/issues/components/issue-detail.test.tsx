@@ -10,6 +10,7 @@ import { ApiError } from "@multica/core/api/client";
 import { toast } from "sonner";
 import { useResolvedExpandStore } from "@multica/core/issues/stores/resolved-expand-store";
 import { useCommentBodyFoldStore } from "@multica/core/issues/stores/comment-body-fold-store";
+import { usePendingCommentsStore } from "@multica/core/issues/stores/pending-comments-store";
 import {
   useCommentCollapseStore,
   useCommentComposerStore,
@@ -696,6 +697,7 @@ beforeEach(() => {
   });
   useCommentBodyFoldStore.getState().reset();
   useCommentComposerStore.setState({ autoFoldLongComments: false });
+  usePendingCommentsStore.getState().reset();
 });
 
 // Mock modals
@@ -2810,25 +2812,78 @@ describe("IssueDetail (shared)", () => {
       await screen.findByText("Human opening note");
       fireEvent.click(within(card(container, "agent")).getByRole("button", { name: "Expand thread" }));
 
+      const agentCard = () => card(container, "agent");
       const replyOrder = () =>
         Array.from(
-          card(container, "agent").querySelectorAll('[data-mc="comment-reply"]'),
+          agentCard().querySelectorAll('[data-mc="comment-reply"]'),
         ).map((el) => (el.textContent?.includes("Newer reply") ? "newer" : "older"));
+      const headRow = () => agentCard().querySelector("[data-thread-head]");
+      const rootContent = () =>
+        agentCard().querySelector('[data-comment-content="agent-root"]')!;
+      const precedes = (a: Node, b: Node) =>
+        !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-      // Newest-first reverses the rows inside the root card; the root itself
-      // stays first, so the thread structure never scatters.
+      // Newest-first leads the whole thread card with the newest reply, above
+      // the root comment, and renders every row exactly once.
       await waitFor(() => expect(replyOrder()).toEqual(["newer", "older"]));
+      expect(headRow()).not.toBeNull();
+      expect(headRow()!.textContent).toContain("Newer reply");
+      expect(precedes(headRow()!, rootContent())).toBe(true);
       expect(mockApiObj.listTimeline).toHaveBeenCalledTimes(1);
 
       const sortControl = container.querySelector("[data-timeline-sort]") as HTMLElement;
       fireEvent.click(within(sortControl).getByRole("button", { name: "Oldest" }));
 
       await waitFor(() => expect(replyOrder()).toEqual(["older", "newer"]));
+      // Oldest-first keeps the root first; the newest reply returns to its
+      // chronological place below the older one.
+      expect(headRow()).toBeNull();
+      expect(precedes(rootContent(), agentCard().querySelector('[data-mc="comment-reply"]')!)).toBe(true);
       // Sorting is a client-side transform over the same timeline response.
       expect(mockApiObj.listTimeline).toHaveBeenCalledTimes(1);
       expect(
         card(container, "member").querySelector('[data-comment-content="reply-new"]'),
       ).toBeNull();
+    });
+
+    it("heads the thread with a reply that is still in flight in newest mode", async () => {
+      mockApiObj.listTimeline.mockResolvedValue([
+        agentRoot("2026-01-17T00:00:00Z"),
+        comment("reply-old", {
+          parent_id: "agent-root",
+          content: "Earlier reply",
+          created_at: "2026-01-17T01:00:00Z",
+          updated_at: "2026-01-17T01:00:00Z",
+        }),
+      ]);
+      usePendingCommentsStore.getState().enqueue({
+        issueId: "issue-1",
+        authorId: "user-1",
+        content: "Fresh optimistic reply",
+        parentId: "agent-root",
+        createdAt: "2026-01-17T03:00:00Z",
+      });
+
+      const { container } = renderIssueDetail();
+      await screen.findByText("Agent progress report");
+
+      const agentCard = card(container, "agent");
+      await waitFor(() =>
+        expect(agentCard.querySelector("[data-thread-head]")).not.toBeNull(),
+      );
+      const head = agentCard.querySelector("[data-thread-head]")!;
+      expect(head.textContent).toContain("Fresh optimistic reply");
+      const rootContent = agentCard.querySelector('[data-comment-content="agent-root"]')!;
+      expect(
+        head.compareDocumentPosition(rootContent) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      // Hoisting moves the row; it must not duplicate it.
+      expect(
+        Array.from(agentCard.querySelectorAll('[data-mc="comment-reply"]')).filter(
+          (el) => el.textContent?.includes("Fresh optimistic reply"),
+        ),
+      ).toHaveLength(1);
+      expect(mockApiObj.listTimeline).toHaveBeenCalledTimes(1);
     });
 
     it("opens a deep-linked reply that starts folded", async () => {

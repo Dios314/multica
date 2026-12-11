@@ -1746,10 +1746,19 @@ function CommentCardImpl({
     : visibleReplies;
   // Replies and run slots in the order they happened (MUL-7628). Folded, the
   // resolution stays visible along with any run that has not replied yet.
-  // Newest-first reverses those rows inside the root card, so the latest reply
-  // reads first without lifting it out of its thread.
+  // Newest-first reverses those rows and lifts the newest comment to the head
+  // of the whole thread card, above the root: in that mode the newest comment
+  // is the thread's first row, not the root.
   const chronologicalRows = orderVisibleThreadRows(entry, allNestedReplies, runs, replyFolded ? replyResolutionId : null);
   const threadRows = sort === "newest" && !replyFolded ? [...chronologicalRows].reverse() : chronologicalRows;
+  // Tombstones render nothing and a run with no posted comment has no comment
+  // to head the thread with; skip both when picking the head row.
+  const rowRendersComment = (row: TimelineEntry | ThreadRunSlot) =>
+    "run" in row ? !!row.reply && !isDeletedComment(row.reply) : !isDeletedComment(row);
+  const headRow = sort === "newest" && open && !replyFolded && !isOptimisticEntry
+    ? threadRows.find(rowRendersComment)
+    : undefined;
+  const bodyRows = headRow ? threadRows.filter((row) => row !== headRow) : threadRows;
 
   // Long threads mount replies on demand: many rows, or few rows carrying a
   // lot of Markdown (MUL-9409). Short threads render inline, but through the
@@ -1758,7 +1767,7 @@ function CommentCardImpl({
   const virtualizeRows = !!replyScrollParent && shouldVirtualizeThreadRows(
     threadRows.map((row) => ("run" in row ? row.reply?.content : row.content)?.length ?? 0),
   );
-  const renderRows = () => threadRows.map((row) => {
+  const renderThreadRowElement = (row: TimelineEntry | ThreadRunSlot) => {
     if (!replyScrollParent) return renderThreadRow(row);
     if (!("run" in row) && isDeletedComment(row)) return null;
     const anchorId = "run" in row
@@ -1774,7 +1783,8 @@ function CommentCardImpl({
       engaged={rowEngaged} taskId={"run" in row ? row.run.task.id : undefined} scrollParent={replyScrollParent}>
       {() => renderThreadRow(row, virtualizeRows)}
     </VirtualThreadRow>;
-  });
+  };
+  const renderRows = () => bodyRows.map(renderThreadRowElement);
 
   // Pin the root comment's header to the timeline's scroll parent while the
   // thread is open, so a LONG root comment keeps its author + actions visible
@@ -1817,6 +1827,18 @@ function CommentCardImpl({
           <ListChevronsDownUp className="h-3.5 w-3.5" />
           {t(($) => $.comment.resolve.collapse)}
         </button>
+      )}
+      {/* Newest-first: the thread's newest comment heads the whole card, above
+          the root. The post-send scroll targets the card's top in this mode,
+          so it lands on this row without a manual scroll. It keeps its reply
+          row markup (and anchor id) — only its position in the card changes. */}
+      {headRow && (
+        <div
+          data-thread-head
+          className="border-b border-border/50 [&_[data-mc=comment-reply]]:border-t-0 [&_[data-run-slot-id]]:border-t-0"
+        >
+          {renderThreadRowElement(headRow)}
+        </div>
       )}
       {/* root-section — the sticky header's containing block. It wraps ONLY
             the header + root body, so the header releases the moment you scroll
