@@ -92,11 +92,13 @@ multica mcp --workspace <workspace-slug>
 
 ### 13 個精選工具
 
-唯讀工具（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`。
+唯讀工具（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`、`list_programs`、`get_program`、`list_program_runs`、`get_program_run`。
 
-寫入工具（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
+寫入工具（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`、`create_program`、`update_program`、`disable_program`、`run_program`、`cancel_program_run`。
 
 所有呼叫均嚴格套用工作區成員權限、私人專案/文件 ACL 與機器憑證保護；唯讀授權會隱藏寫入工具並直接拒絕寫入呼叫。
+
+Program 工具與 API 一致：`list_programs` 支援 `name` 過濾以及 `limit`、`offset`；`get_program` 僅在 Program 管理者明確傳入 `include_source` 時回傳腳本原始碼；`run_program` 必須提供呼叫端穩定的 `idempotency_key`，重複請求會回傳原執行而不會建立第二次執行。
 
 ### 唯讀 MCP Resources
 

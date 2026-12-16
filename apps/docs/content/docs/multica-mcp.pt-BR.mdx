@@ -92,11 +92,13 @@ Tokens MCP estáticos são exibidos apenas uma vez. Nunca os envie para reposit�
 
 ### 13 ferramentas selecionadas
 
-Ferramentas de leitura (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`.
+Ferramentas de leitura (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_programs`, `get_program`, `list_program_runs`, `get_program_run`.
 
-Ferramentas de escrita (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
+Ferramentas de escrita (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`, `create_program`, `update_program`, `disable_program`, `run_program`, `cancel_program_run`.
 
 Todas as chamadas respeitam sua associação ao workspace, ACLs de projetos e documentos privados e proteções de credenciais de máquina. Concessões somente leitura ocultam ferramentas de escrita e as bloqueiam no servidor.
+
+As ferramentas Program espelham a API: `list_programs` aceita um filtro `name` com `limit` e `offset`; `get_program` só retorna o código do script quando um gerente do programa informa `include_source`; `run_program` exige uma `idempotency_key` estável do chamador, de modo que uma requisição repetida devolve a execução original em vez de iniciar outra.
 
 ### MCP Resources somente leitura
 

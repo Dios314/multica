@@ -442,6 +442,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `doc` | ワークスペースのドキュメントとフォルダを検索・閲覧・編集し、ドキュメントの議論に返信し、履歴を確認・復元 |
 | `agent`、`skill`、`squad` | エージェント、スキル、スクワッドを管理 |
 | `autopilot` | オートパイロット、トリガー、実行履歴を管理 |
+| `program` | 再利用可能な Bash プログラムと実行履歴を管理 |
 | `workspace` | ワークスペースの作成、表示、切り替えとメンバーの招待 |
 | `repo` | ワークスペースのリポジトリを管理し、ローカルにチェックアウト |
 | `daemon`、`runtime` | ローカルデーモンの起動と停止。ランタイムの表示と管理 |
@@ -565,6 +566,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `skills list/set/add/remove <agent-id>` | 紐付けられたスキルを管理 | `--skill-ids`（`set` は全置換、`add` は追加、`remove` は指定したスキルのみ解除） |
 | | `mcp list/add/enable/disable/remove <agent-id>` | ワークスペース MCP サーバーをこのエージェントに割り当て | server id は `workspace mcp list` から取得。ライブラリの項目はここで追加するまで機能しません。`disable` は割り当てを残したまま送信を停止します |
 | `autopilot` | `list/get/create/update/delete` | オートパイロットを管理 | `create`: `--title`、`--mode`（どちらも必須）、`--agent` / `--squad` / `--squad-id` のいずれか1つ（必須）、`--description`、`--issue-title-template`、`--project`、`--subscriber`（繰り返し可） |
+| `program` | `list/get/create/update/disable/run/runs/result/cancel` | 再利用可能な Bash プログラムと実行を管理。実行はデーモン所有者が許可したディレクトリでのみ行われ、保存されたスクリプトはサーバーのデータキー（KMS 未設定時は `MULTICA_PROGRAM_DATA_KEY_BASE64`）で暗号化されます | `list`: `--name`、`--include-disabled`、`--limit`、`--offset`、`get`: `--include-source`（プログラム管理者のみ）、`create`: `--name`、`--file`/`--stdin`、`update`/`disable`: `--expected-revision`、`run`: `--project-id`、`--project-resource-id`、`--idempotency-key`（必須・呼び出し側で安定）、`--output json\|table` |
 | | `trigger <id>` | 手動で 1 回トリガー | |
 | | `runs <id>` | 実行履歴を表示 | |
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | スケジュールと webhook のトリガーを管理 | `trigger-add`: `--kind`（`schedule` または `webhook`）、`--cron`、`--timezone`（既定は UTC）、`--label` |
@@ -596,7 +598,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 
 | コマンド | サブコマンド | 用途 | 主なフラグ |
 | --- | --- | --- | --- |
-| `daemon` | `start` | ローカルデーモンを起動 | `--foreground`、`--device-name`、`--runtime-name`、`--workspaces-root`、`--poll-interval`、`--heartbeat-interval`、`--agent-timeout`（`0` は上限なし）、`--max-concurrent-tasks`、`--no-auto-update`；それぞれに対応する `MULTICA_*` 環境変数があります |
+| `daemon` | `start` | ローカルデーモンを起動 | `--foreground`、`--device-name`、`--runtime-name`、`--workspaces-root`、`--poll-interval`、`--heartbeat-interval`、`--agent-timeout`（`0` は上限なし）、`--max-concurrent-tasks`、`--no-auto-update`；それぞれに対応する `MULTICA_*` 環境変数があります；Program 実行: `--program-dir`（複数指定可；Bash プログラム実行を許可するディレクトリ、`MULTICA_PROGRAM_AUTHORIZED_DIRS` も可）、`--program-visibility`、`--program-shared-with`、`--program-bash-path` |
 | | `stop` / `status` / `restart` | 停止、状態の確認、再起動（`restart` は `start` と同じフラグ） | |
 | | `logs` | デーモンのログを表示 | `--follow`、`--lines` |
 | | `disk-usage` | ローカルのディスク使用量を表示 | `--by-workspace`、`--by-task`、`--top` |

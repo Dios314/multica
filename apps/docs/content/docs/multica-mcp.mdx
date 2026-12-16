@@ -92,11 +92,13 @@ Static MCP tokens are shown only once. Never commit them to repositories or shar
 
 ### Tools (13 curated actions)
 
-Read tools (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`.
+Read tools (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_programs`, `get_program`, `list_program_runs`, `get_program_run`.
 
-Write tools (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
+Write tools (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`, `create_program`, `update_program`, `disable_program`, `run_program`, `cancel_program_run`.
 
 All tool calls enforce your workspace membership, private project/doc access rules, and machine-credential guards. Read-only grants hide write tools from `tools/list` and deny them before touching backend handlers.
+
+Program tools mirror the API: `list_programs` accepts a `name` filter with `limit` and `offset`; `get_program` returns script source only when a program manager passes `include_source`; `run_program` requires a caller-stable `idempotency_key`, so a repeated request returns the original run instead of starting a second one.
 
 ### Read-only MCP Resources
 

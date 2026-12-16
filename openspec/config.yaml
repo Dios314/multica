@@ -1,0 +1,11 @@
+schema: spec-driven
+
+context: |
+  This is a local extension of Multica. Keep the existing workflow and
+  execution behavior unchanged for work that has not opted in.
+  Keep the original workspace and project authorization boundaries.
+  Use the Go server, the daemon embedded in the CLI, and the existing Web UI.
+  Define product actions at the API boundary before exposing them to clients.
+  A program check runs independently of model credentials. A successful
+  process exit alone never authorizes a protected operation.
+  Keep credentials, machine-specific paths and runtime evidence out of Git.

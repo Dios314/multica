@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS uq_program_version_ws_program_ver;

@@ -92,11 +92,13 @@ Un jeton MCP statique n'est affiché qu'une seule fois. Ne le validez jamais dan
 
 ### 13 outils sélectionnés
 
-Outils de lecture (`mcp:read`) : `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`.
+Outils de lecture (`mcp:read`) : `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_programs`, `get_program`, `list_program_runs`, `get_program_run`.
 
-Outils d'écriture (`mcp:write`) : `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
+Outils d'écriture (`mcp:write`) : `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`, `create_program`, `update_program`, `disable_program`, `run_program`, `cancel_program_run`.
 
 Chaque appel applique vos droits de membre, les ACL des projets/documents privés et les garde-fous des identifiants machine. Les autorisations en lecture seule masquent les outils d'écriture et les refusent côté serveur.
+
+Les outils Program reflètent l'API : `list_programs` accepte un filtre `name` avec `limit` et `offset` ; `get_program` ne renvoie la source du script que si un gestionnaire du programme passe `include_source` ; `run_program` exige une `idempotency_key` stable côté appelant, afin qu'une requête répétée renvoie l'exécution d'origine au lieu d'en lancer une seconde.
 
 ### Ressources MCP en lecture seule
 

@@ -209,6 +209,16 @@ type Config struct {
 	// prefers a matching, executable override over resolving the profile's
 	// command_name on PATH. nil/empty means "always resolve via PATH".
 	ProfileCommandOverrides map[string]string
+
+	// Program Executor (Bash) configuration — works with zero AI agent runtimes.
+	ProgramBashEnabled       bool
+	ProgramAuthorizedDirs    []string
+	ProgramBashPath          string
+	ProgramPollInterval      time.Duration
+	ProgramHeartbeatInterval time.Duration
+	ProgramExecTimeout       time.Duration
+	ProgramVisibility        string
+	ProgramSharedWith        []string
 }
 
 // Overrides allows CLI flags to override environment variables and defaults.
@@ -244,6 +254,12 @@ type Overrides struct {
 	// Single-direction for the same reason as DisableAutoUpdate: the
 	// env/default already resolves to enabled.
 	DisableAutoReload bool
+
+	ProgramBashEnabled    bool
+	ProgramAuthorizedDirs []string
+	ProgramBashPath       string
+	ProgramVisibility     string
+	ProgramSharedWith     []string
 }
 
 // LoadConfig builds the daemon configuration from environment variables
@@ -307,10 +323,42 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		}
 	}
 
+	// Program Executor (Bash) configuration: explicitly authorized directories
+	// or explicit opt-in allows Bash-only daemon startup with zero AI agent CLIs.
+	programAuthorizedDirs := parseStringListEnv("MULTICA_PROGRAM_AUTHORIZED_DIRS")
+	if len(overrides.ProgramAuthorizedDirs) > 0 {
+		programAuthorizedDirs = append([]string(nil), overrides.ProgramAuthorizedDirs...)
+	}
+	programBashEnabled := boolFromEnv("MULTICA_PROGRAM_BASH_ENABLED", false) || overrides.ProgramBashEnabled || len(programAuthorizedDirs) > 0
+	programBashPath := strings.TrimSpace(os.Getenv("MULTICA_PROGRAM_BASH_PATH"))
+	if strings.TrimSpace(overrides.ProgramBashPath) != "" {
+		programBashPath = strings.TrimSpace(overrides.ProgramBashPath)
+	}
+	programPollInterval, err := durationFromEnv("MULTICA_PROGRAM_POLL_INTERVAL", defaultProgramPollInterval)
+	if err != nil {
+		return Config{}, err
+	}
+	programHeartbeatInterval, err := durationFromEnv("MULTICA_PROGRAM_HEARTBEAT_INTERVAL", defaultProgramHeartbeatInterval)
+	if err != nil {
+		return Config{}, err
+	}
+	programExecTimeout, err := durationFromEnv("MULTICA_PROGRAM_EXEC_TIMEOUT", defaultProgramExecTimeout)
+	if err != nil {
+		return Config{}, err
+	}
+	programVisibility := strings.TrimSpace(os.Getenv("MULTICA_PROGRAM_VISIBILITY"))
+	if strings.TrimSpace(overrides.ProgramVisibility) != "" {
+		programVisibility = strings.TrimSpace(overrides.ProgramVisibility)
+	}
+	programSharedWith := parseStringListEnv("MULTICA_PROGRAM_SHARED_WITH")
+	if len(overrides.ProgramSharedWith) > 0 {
+		programSharedWith = append([]string(nil), overrides.ProgramSharedWith...)
+	}
+
 	// Discover installed agent CLIs. Extracted so the periodic workspace sync
 	// can re-run the same discovery on a live daemon (MUL-5439).
 	agents := probeAgentCLIs()
-	if len(agents) == 0 && !overrides.AllowNoAgents {
+	if len(agents) == 0 && !overrides.AllowNoAgents && !programBashEnabled {
 		return Config{}, fmt.Errorf("no agent CLI found: install claude, codebuddy, codearts, codex, copilot, opencode, deveco, openclaw, hermes, pi, omp, cursor-agent, kimi, reasonix, dsh, kiro-cli, agy, qodercli, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, or zcode and ensure it is on PATH")
 	}
 
@@ -764,7 +812,32 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AmpArgs:                         ampArgs,
 		QwenpawArgs:                     qwenpawArgs,
 		ProfileCommandOverrides:         profileCommandOverrides,
+		ProgramBashEnabled:              programBashEnabled,
+		ProgramAuthorizedDirs:           programAuthorizedDirs,
+		ProgramBashPath:                 programBashPath,
+		ProgramPollInterval:             programPollInterval,
+		ProgramHeartbeatInterval:        programHeartbeatInterval,
+		ProgramExecTimeout:              programExecTimeout,
+		ProgramVisibility:               programVisibility,
+		ProgramSharedWith:               programSharedWith,
 	}, nil
+}
+
+func parseStringListEnv(name string) []string {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == os.PathListSeparator || r == '\n'
+	})
+	var out []string
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 // officialCloudHost is the hostname of Multica's hosted cloud. It's the only

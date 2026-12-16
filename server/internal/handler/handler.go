@@ -42,6 +42,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/programsecret"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
@@ -486,6 +487,13 @@ type Handler struct {
 	// which keeps plaintext storage (see internal/agentsecret). Wired in
 	// cmd/server/router.go after New.
 	AgentSecrets *agentsecret.Codec
+	// ProgramSecrets encrypts immutable Bash Program script versions using the
+	// server data key ring. Nil fails closed for all Program script writes/reads.
+	ProgramSecrets *programsecret.Codec
+	// ProgramLeaseDuration overrides the default daemon claim lease TTL (60s) when > 0.
+	ProgramLeaseDuration time.Duration
+	// ProgramExecutionTimeout overrides the default Bash wall-time deadline (5m) when > 0.
+	ProgramExecutionTimeout time.Duration
 	// PluginSurfaceTokens seal short-lived launch claims. Nil disables surface
 	// launches; wired from a domain-separated MULTICA_PLUGIN_SECRET_KEY at boot.
 	PluginSurfaceTokens *secretbox.Box

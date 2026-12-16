@@ -62,6 +62,24 @@ func (s *Service) runTool(ctx context.Context, cc *callContext, name string, arg
 		res, err = s.handleCreateDoc(ctx, cc, ws, args)
 	case toolEditDoc:
 		res, err = s.handleEditDoc(ctx, cc, ws, args)
+	case toolListPrograms:
+		res, err = s.handleListPrograms(ctx, cc, ws, args)
+	case toolGetProgram:
+		res, err = s.handleGetProgram(ctx, cc, ws, args)
+	case toolCreateProgram:
+		res, err = s.handleCreateProgram(ctx, cc, ws, args)
+	case toolUpdateProgram:
+		res, err = s.handleUpdateProgram(ctx, cc, ws, args)
+	case toolDisableProgram:
+		res, err = s.handleDisableProgram(ctx, cc, ws, args)
+	case toolRunProgram:
+		res, err = s.handleRunProgram(ctx, cc, ws, args)
+	case toolListProgramRuns:
+		res, err = s.handleListProgramRuns(ctx, cc, ws, args)
+	case toolGetProgramRun:
+		res, err = s.handleGetProgramRun(ctx, cc, ws, args)
+	case toolCancelProgramRun:
+		res, err = s.handleCancelProgramRun(ctx, cc, ws, args)
 	default:
 		err = fmt.Errorf("unknown tool: %s", name)
 	}

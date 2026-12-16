@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -755,6 +756,13 @@ func main() {
 
 	// Start background workers.
 	sweepCtx, sweepCancel := context.WithCancel(context.Background())
+	// Recover any expired started Program runs (never reclaim) and overdue unstarted leases on startup.
+	if expired, released, recErr := h.RecoverProgramRuns(context.Background()); recErr != nil {
+		slog.Warn("startup program run recovery failed", "error", recErr)
+	} else if expired > 0 || released > 0 {
+		slog.Info("startup program run recovery completed", "expired_started", expired, "released_unstarted", released)
+	}
+	go runProgramRunSweeper(sweepCtx, h)
 	autopilotCtx, autopilotCancel := context.WithCancel(context.Background())
 	telemetryWorker := selfhosttelemetry.New(pool, version, telemetryConfig, slog.Default())
 	// Reuse the router's services here. In particular, the router wires the
@@ -1106,4 +1114,19 @@ func main() {
 		},
 	}.run()
 	slog.Info("server stopped")
+}
+
+func runProgramRunSweeper(ctx context.Context, h *handler.Handler) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, _, err := h.RecoverProgramRuns(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				slog.Warn("periodic program run recovery failed", "error", err)
+			}
+		}
+	}
 }

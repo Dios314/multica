@@ -442,6 +442,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `doc` | 워크스페이스 문서와 폴더를 검색, 조회, 편집하고 문서 토론에 답글을 달며 기록을 확인하고 복원 |
 | `agent`, `skill`, `squad` | 에이전트, 스킬, 스쿼드 관리 |
 | `autopilot` | 자동화, 트리거, 실행 기록 관리 |
+| `program` | 재사용 가능한 Bash 프로그램 및 실행 기록 관리 |
 | `workspace` | 워크스페이스 생성, 확인, 전환 및 멤버 초대 |
 | `repo` | 워크스페이스 저장소 관리 및 로컬 checkout |
 | `daemon`, `runtime` | 로컬 데몬 시작 및 중지, 런타임 확인 및 관리 |
@@ -565,6 +566,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `skills list/set/add/remove <agent-id>` | 연결된 스킬 관리 | `--skill-ids`(`set`은 전체 교체, `add`는 증분 추가, `remove`는 지정한 스킬만 해제) |
 | | `mcp list/add/enable/disable/remove <agent-id>` | 워크스페이스 MCP 서버를 이 에이전트에 할당 | server id는 `workspace mcp list`에서 확인. 라이브러리 항목은 여기서 추가하기 전까지 동작하지 않으며, `disable`은 할당을 유지한 채 전달만 중단합니다 |
 | `autopilot` | `list/get/create/update/delete` | 자동화 관리 | `create`: `--title`, `--mode`(둘 다 필수), `--agent` / `--squad` / `--squad-id` 중 하나만(필수), `--description`, `--issue-title-template`, `--project`, `--subscriber`(반복 가능) |
+| `program` | `list/get/create/update/disable/run/runs/result/cancel` | 재사용 가능한 Bash 프로그램 및 실행 관리. 실행은 데몬 소유자가 승인한 디렉터리에서만 이루어지며, 저장된 스크립트는 서버 데이터 키(KMS 미설정 시 `MULTICA_PROGRAM_DATA_KEY_BASE64`)로 암호화됩니다 | `list`: `--name`, `--include-disabled`, `--limit`, `--offset`; `get`: `--include-source`(프로그램 관리자 전용); `create`: `--name`, `--file`/`--stdin`; `update`/`disable`: `--expected-revision`; `run`: `--project-id`, `--project-resource-id`, `--idempotency-key`(필수, 호출자가 재사용); `--output json\|table` |
 | | `trigger <id>` | 수동으로 한 번 트리거 | |
 | | `runs <id>` | 실행 기록 확인 | |
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | 일정 및 webhook 트리거 관리 | `trigger-add`: `--kind`(`schedule` 또는 `webhook`), `--cron`, `--timezone`(기본값 UTC), `--label` |
@@ -596,7 +598,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 
 | 명령 | 하위 명령 | 용도 | 주요 flag |
 | --- | --- | --- | --- |
-| `daemon` | `start` | 로컬 데몬 시작 | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout`(`0`은 상한 없음), `--max-concurrent-tasks`, `--no-auto-update`. 모두 대응하는 `MULTICA_*` 환경 변수가 있음 |
+| `daemon` | `start` | 로컬 데몬 시작 | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout`(`0`은 상한 없음), `--max-concurrent-tasks`, `--no-auto-update`. 모두 대응하는 `MULTICA_*` 환경 변수가 있음; Program 실행: `--program-dir`(반복 가능; Bash 프로그램 실행을 승인한 디렉터리, `MULTICA_PROGRAM_AUTHORIZED_DIRS`도 가능), `--program-visibility`, `--program-shared-with`, `--program-bash-path` |
 | | `stop` / `status` / `restart` | 중지, 상태 확인, 다시 시작(`restart`와 `start`의 flag가 같음) | |
 | | `logs` | 데몬 로그 확인 | `--follow`, `--lines` |
 | | `disk-usage` | 로컬 디스크 사용량 확인 | `--by-workspace`, `--by-task`, `--top` |

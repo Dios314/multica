@@ -554,10 +554,10 @@ type repoCacheBackend interface {
 
 // Daemon is the local agent runtime that polls for and executes tasks.
 type Daemon struct {
-	cfg        Config
-	client     *Client
-	repoCache  repoCacheBackend
-	skillCache *SkillBundleCache
+	cfg              Config
+	client           *Client
+	repoCache        repoCacheBackend
+	skillCache       *SkillBundleCache
 	warmPool         *agent.WarmSessionPool
 	larkCLIInstaller *larkCLIInstaller
 	logger           *slog.Logger
@@ -636,6 +636,13 @@ type Daemon struct {
 
 	// Unowned directories remain untouched; warn once per path per daemon.
 	gcUnownedWarnings sync.Map
+
+	// Program Executor (Bash) state, decoupled from AI agent runtimes.
+	programMu             sync.Mutex
+	programWorkspaces     map[string]struct{}
+	programInFlight       map[string]struct{}
+	programAuthorizedDirs []string
+	programWG             sync.WaitGroup
 
 	// trash stages deleted task/artifact directories via O(1) same-volume
 	// rename into .gc-trash/ and removes them serially in the background.
@@ -985,6 +992,8 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		workspaceChanges:            newWorkspaceChangeSignal(),
 		wsRPC:                       newWSRPCClient(wsRPCResponseGrace),
 		environments:                newEnvironmentService(cfg, client, environmentIgnoreCommands(cfg.Agents), logger),
+		programWorkspaces:           make(map[string]struct{}),
+		programInFlight:             make(map[string]struct{}),
 	}
 	d.activeEnvRootsCond = sync.NewCond(&d.activeEnvRootsMu)
 	d.activeStoresCond = sync.NewCond(&d.activeStoresMu)
@@ -2377,6 +2386,10 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
+	if d.programExecutionEnabled() {
+		go d.programPollLoop(ctx)
+	}
+	defer d.programWG.Wait()
 
 	// Preflight succeeded and the background loops are up: the daemon has
 	// registered its runtimes and can now claim and run tasks. Flip /health
@@ -4604,7 +4617,7 @@ func (d *Daemon) preflightAuth(ctx context.Context) error {
 // genuinely empty machine all still fail startup, because for those the daemon
 // has no reason to believe the answer is coming.
 func (d *Daemon) startupMayProceedWithoutRuntimes(err error) bool {
-	return errors.Is(err, errNoWorkspaceRuntimesRegistered) && d.dshInstallInFlight.Load()
+	return errors.Is(err, errNoWorkspaceRuntimesRegistered) && (d.dshInstallInFlight.Load() || d.hasProgramWorkspaces())
 }
 
 // trackedWorkspaceCount reports how many workspaces the daemon currently hosts.
@@ -4856,6 +4869,9 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) erro
 	var registered int
 	var removed int
 	for id, info := range apiIDs {
+		if d.programExecutionEnabled() {
+			d.registerProgramDaemonForWorkspace(ctx, id)
+		}
 		name := info.Name
 		if currentIDs[id] {
 			// Only intervene further if the workspace lost all of its
@@ -4976,10 +4992,12 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) erro
 			}
 			delete(d.workspaces, id)
 			d.mu.Unlock()
+			d.removeProgramWorkspace(id)
 			d.logger.Info("stopped watching workspace", "workspace_id", id)
 			removed++
 		}
 	}
+	d.pruneProgramWorkspaces(apiIDs)
 	if registered > 0 || removed > 0 {
 		d.notifyRuntimeSetChanged()
 	}
@@ -4992,7 +5010,7 @@ func (d *Daemon) syncWorkspacesFromAPI(ctx context.Context, reconcile bool) erro
 	// just upgraded, and a state file removed by repo cache GC.
 	d.publishTrackedCoAuthoredByState()
 
-	if len(d.allRuntimeIDs()) == 0 && registered == 0 && len(workspaces) > 0 {
+	if len(d.allRuntimeIDs()) == 0 && !d.hasProgramWorkspaces() && registered == 0 && len(workspaces) > 0 {
 		return fmt.Errorf("%w for any of the %d workspace(s)", errNoWorkspaceRuntimesRegistered, len(workspaces))
 	}
 	if registered > 0 || removed > 0 {

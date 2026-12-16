@@ -50,6 +50,7 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"environment-commands/{commandId}": func(f *privateRouteFixture, _ string) string { return f.environmentCommand() },
 	"pull-requests/{prId}":             func(f *privateRouteFixture, _ string) string { return f.pullRequest() },
 	"tasks/{taskId}":                   func(f *privateRouteFixture, _ string) string { return f.issueRun() },
+	"program-runs/{id}":                func(f *privateRouteFixture, _ string) string { return f.programRun() },
 	"autopilots/{id}":                  func(f *privateRouteFixture, _ string) string { return f.autopilot() },
 	"runs/{runId}":                     func(f *privateRouteFixture, _ string) string { return f.autopilotRun() },
 	"triggers/{triggerId}":             func(f *privateRouteFixture, _ string) string { return f.autopilotTrigger() },
@@ -94,6 +95,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"cli-tools/{tool}":               {why: "a fixed runtime-supported CLI tool name, not an object inside a project"},
 	"runtime-profiles/{profileId}":   {why: "a workspace runtime profile"},
 	"agents/{id}":                    {why: "a workspace agent; its runs are listed, not fetched through it"},
+	"programs/{id}":                  {why: "a workspace program; its project runs are filtered by project access"},
 	"pinned-agents/{agentId}":        {why: "the caller's pinned agent"},
 	"skills/{id}":                    {why: "a workspace skill"},
 	"skills/{skillId}":               {why: "a workspace skill"},
@@ -328,6 +330,29 @@ func (f *privateRouteFixture) autopilotTrigger() string {
 func (f *privateRouteFixture) autopilotRun() string {
 	return f.once("autopilotRun", func() string {
 		return f.fx.Insert(f.t, "autopilot_run", dbfx.Cols{"autopilot_id": f.autopilot(), "source": "manual", "status": "completed"})
+	})
+}
+
+func (f *privateRouteFixture) programRun() string {
+	return f.once("programRun", func() string {
+		progID := f.fx.Insert(f.t, "program", dbfx.Cols{
+			"id": uuid.NewString(), "workspace_id": f.fx.WorkspaceID,
+			"name": "probe-prog-" + uuid.NewString()[:8], "normalized_name": "probe-prog-" + uuid.NewString()[:8],
+			"current_version": 1, "revision": 1,
+			"created_by": f.shared.insiderID, "updated_by": f.shared.insiderID,
+		})
+		return f.fx.Insert(f.t, "program_run", dbfx.Cols{
+			"id": uuid.NewString(), "workspace_id": f.fx.WorkspaceID, "program_id": progID,
+			"program_version": 1, "source_sha256": strings.Repeat("a", 64),
+			"project_id": f.projectID, "project_resource_id": f.projectResource(),
+			"resource_fingerprint": strings.Repeat("b", 64), "daemon_id": "probe-daemon",
+			"daemon_owner_id": f.shared.insiderID, "source_kind": "manual",
+			"source_id": "probe", "event_id": "probe-" + uuid.NewString(),
+			"target_fingerprint": dbfx.Raw(`'\xdeadbeef'::bytea`),
+			"state":              "queued", "initiator_actor_type": "member", "initiator_actor_id": f.shared.insiderID,
+			"initiator_user_id":        f.shared.insiderID,
+			"initiating_principal_ids": dbfx.Raw(fmt.Sprintf("ARRAY['%s']::uuid[]", f.shared.insiderID)),
+		})
 	})
 }
 

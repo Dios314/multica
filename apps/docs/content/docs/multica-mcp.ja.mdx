@@ -92,11 +92,13 @@ CI やスクリプトなどブラウザ認可が使えない環境では、**設
 
 ### 13 個の厳選ツール
 
-読み取りツール（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`。
+読み取りツール（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`、`list_programs`、`get_program`、`list_program_runs`、`get_program_run`。
 
-書き込みツール（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`。
+書き込みツール（`mcp:write`）：`create_issue`、`update_issue`、`add_comment`、`create_doc`、`edit_doc`、`create_program`、`update_program`、`disable_program`、`run_program`、`cancel_program_run`。
 
 すべての呼び出しでワークスペース権限、非公開プロジェクト・ドキュメントの ACL、マシン認証ガードが適用されます。読み取り専用権限では書き込みツールは一覧から除外され、呼び出しも拒否されます。
+
+Program ツールは API と同じです。`list_programs` は `name` フィルターと `limit`・`offset` を受け取り、`get_program` はプログラム管理者が `include_source` を指定した場合にのみスクリプトのソースを返し、`run_program` は呼び出し側で安定した `idempotency_key` を必須とします。同じキーで再送すると新しい実行は作られず、元の実行が返されます。
 
 ### 読み取り専用 MCP Resources
 
