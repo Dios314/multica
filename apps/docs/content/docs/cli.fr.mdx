@@ -442,6 +442,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `doc` | Rechercher, lire et modifier les documents et dossiers de l'espace de travail ; répondre dans les discussions des documents ; consulter et restaurer l'historique |
 | `agent`, `skill`, `squad` | Gérer les agents, les skills et les squads |
 | `autopilot` | Gérer les automatisations, les déclencheurs et l'historique des exécutions |
+| `program` | Gérer les programmes Bash réutilisables et l'historique des exécutions |
 | `workspace` | Créer, consulter et changer d'espace de travail, et inviter des membres |
 | `repo` | Gérer les dépôts de l'espace de travail et les extraire localement |
 | `daemon`, `runtime` | Démarrer et arrêter le daemon local ; consulter et gérer les runtimes |
@@ -573,6 +574,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `skills list/set/add/remove <agent-id>` | Gérer les skills rattachés | `--skill-ids` (`set` remplace toute la liste, `add` ajoute à la suite, `remove` retire seulement les skills indiqués) |
 | | `mcp list/add/enable/disable/remove <agent-id>` | Assigner des serveurs MCP de l'espace de travail à cet agent | Récupérez l'ID du serveur avec `workspace mcp list`. Une entrée de la bibliothèque n'a aucun effet tant qu'elle n'est pas ajoutée ici ; `disable` cesse de l'envoyer sans supprimer l'assignation |
 | `autopilot` | `list/get/create/update/delete` | Gérer les automatisations | `create` : `--title`, `--mode` (obligatoires), exactement une option parmi `--agent` / `--squad` / `--squad-id` (obligatoire), `--description`, `--issue-title-template`, `--project`, `--subscriber` (répétable) |
+| `program` | `list/get/create/update/disable/run/runs/result/cancel` | Gérer les programmes Bash réutilisables et leurs exécutions ; une exécution ne s'exécute que dans un répertoire autorisé par le propriétaire du daemon, et les scripts enregistrés sont chiffrés avec la clé de données du serveur (`MULTICA_PROGRAM_DATA_KEY_BASE64` lorsque KMS n'est pas configuré) | `list` : `--name`, `--include-disabled`, `--limit`, `--offset` ; `get` : `--include-source` (gestionnaires du programme uniquement) ; `create` : `--name`, `--file`/`--stdin` ; `update`/`disable` : `--expected-revision` ; `run` : `--project-id`, `--project-resource-id`, `--idempotency-key` (obligatoire, stable côté appelant) ; `--output json\|table` |
 | | `trigger <id>` | Déclencher une exécution manuellement | |
 | | `runs <id>` | Afficher l'historique des exécutions | |
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | Gérer les déclencheurs de planification et webhook | `trigger-add` : `--kind` (`schedule` ou `webhook`), `--cron`, `--timezone` (UTC par défaut), `--label` |
@@ -604,7 +606,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 
 | Commande | Sous-commande | Rôle | Options principales |
 | --- | --- | --- | --- |
-| `daemon` | `start` | Démarrer le daemon local | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` signifie aucune limite), `--max-concurrent-tasks`, `--no-auto-update` ; chacune a une variable d'environnement `MULTICA_*` correspondante |
+| `daemon` | `start` | Démarrer le daemon local | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` signifie aucune limite), `--max-concurrent-tasks`, `--no-auto-update` ; chacune a une variable d'environnement `MULTICA_*` correspondante ; exécutions Program : `--program-dir` (répétable ; répertoires autorisés pour les exécutions Bash, aussi `MULTICA_PROGRAM_AUTHORIZED_DIRS`), `--program-visibility`, `--program-shared-with`, `--program-bash-path` |
 | | `stop` / `status` / `restart` | Arrêter, vérifier l'état, redémarrer (`restart` accepte les mêmes options que `start`) | |
 | | `logs` | Afficher les journaux du daemon | `--follow`, `--lines` |
 | | `disk-usage` | Afficher l'utilisation du disque local | `--by-workspace`, `--by-task`, `--top` |

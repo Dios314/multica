@@ -433,6 +433,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `doc` | 搜尋、讀取和編輯知識庫中的文件和資料夾；在文件討論裡回覆；查看和還原歷史版本 |
 | `agent`、`skill`、`squad` | 管理 AI 代理、skill 和小隊 |
 | `autopilot` | 管理自動化、觸發器和執行歷史 |
+| `program` | 管理可複用 Bash Program 與執行歷史 |
 | `workspace` | 建立、檢視、切換工作區和邀請成員 |
 | `repo` | 管理工作區倉庫，並把倉庫檢出到本機 |
 | `daemon`、`runtime` | 啟停本機守護程序，檢視和管理執行時 |
@@ -556,6 +557,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `skills list/set/add/remove <agent-id>` | 管理繫結的 skill | `--skill-ids`（`set` 全量替換，`add` 增量新增，`remove` 僅移除指定的 skill） |
 | | `mcp list/add/enable/disable/remove <agent-id>` | 給該 agent 分配工作區 MCP 服務 | server id 從 `workspace mcp list` 獲取。庫裡的條目在這裡新增之前不會生效；`disable` 只停止下發，保留分配 |
 | `autopilot` | `list/get/create/update/delete` | 管理自動化 | `create`：`--title`、`--mode`（均必填）、`--agent` / `--squad` / `--squad-id`（三選一，必填）、`--description`、`--issue-title-template`、`--project`、`--subscriber`（可重複） |
+| `program` | `list/get/create/update/disable/run/runs/result/cancel` | 管理可複用 Bash Program 與執行；執行只在守護程序擁有者授權的目錄中進行，已儲存腳本以伺服器資料金鑰加密（未設定 KMS 時使用 `MULTICA_PROGRAM_DATA_KEY_BASE64`） | `list`：`--name`、`--include-disabled`、`--limit`、`--offset`；`get`：`--include-source`（僅 Program 管理者）；`create`：`--name`、`--file`/`--stdin`；`update`/`disable`：`--expected-revision`；`run`：`--project-id`、`--project-resource-id`、`--idempotency-key`（必填，呼叫端穩定）；`--output json\|table` |
 | | `trigger <id>` | 手動觸發一次 | |
 | | `runs <id>` | 檢視執行歷史 | |
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | 管理定時和 webhook 觸發器 | `trigger-add`：`--kind`（`schedule` 或 `webhook`）、`--cron`、`--timezone`（預設 UTC）、`--label` |
@@ -587,7 +589,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 
 | 命令 | 子命令 | 用途 | 關鍵 flag |
 | --- | --- | --- | --- |
-| `daemon` | `start` | 啟動本機守護程序 | `--foreground`、`--device-name`、`--runtime-name`、`--workspaces-root`、`--poll-interval`、`--heartbeat-interval`、`--agent-timeout`（`0` 表示不設上限）、`--max-concurrent-tasks`、`--no-auto-update`；均有對應的 `MULTICA_*` 環境變數 |
+| `daemon` | `start` | 啟動本機守護程序 | `--foreground`、`--device-name`、`--runtime-name`、`--workspaces-root`、`--poll-interval`、`--heartbeat-interval`、`--agent-timeout`（`0` 表示不設上限）、`--max-concurrent-tasks`、`--no-auto-update`；均有對應的 `MULTICA_*` 環境變數；Program 執行：`--program-dir`（可重複；授權執行 Bash Program 的目錄，也可用 `MULTICA_PROGRAM_AUTHORIZED_DIRS`）、`--program-visibility`、`--program-shared-with`、`--program-bash-path` |
 | | `stop` / `status` / `restart` | 停止、檢視狀態、重啟（`restart` 與 `start` 同一套 flag） | |
 | | `logs` | 檢視守護程序日誌 | `--follow`、`--lines` |
 | | `disk-usage` | 檢視本機磁碟佔用 | `--by-workspace`、`--by-task`、`--top` |

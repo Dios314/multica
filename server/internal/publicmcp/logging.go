@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/programsecret"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
@@ -29,7 +30,8 @@ func redactSensitiveText(s string) string {
 	if s == "" {
 		return ""
 	}
-	return sensitiveTokenPattern.ReplaceAllString(s, "[redacted]")
+	s = sensitiveTokenPattern.ReplaceAllString(s, "[redacted]")
+	return programsecret.RedactText(s)
 }
 
 type callLogMeta struct {
@@ -280,6 +282,55 @@ func extractCallMetadata(toolName string, args map[string]any, payload any) call
 	case toolListDocs:
 		if sc := strings.TrimSpace(stringArg(args, "scope")); sc != "" {
 			meta.Summary = "scope=" + sc
+		}
+
+	case toolListPrograms:
+		meta.TargetType = "program"
+		if boolArg(args, "include_disabled", false) {
+			meta.Summary = "include_disabled=true"
+		}
+
+	case toolGetProgram, toolCreateProgram, toolUpdateProgram, toolDisableProgram:
+		// Never copy script source into audit logs; record only safe metadata.
+		meta.TargetType = "program"
+		if pid := strings.TrimSpace(stringArg(args, "program_id")); pid != "" {
+			meta.TargetID = pid
+		}
+		if name := stringArg(args, "name"); name != "" {
+			meta.Summary = summarizeText(redactSensitiveText(name), maxSummaryRunes)
+		}
+		if resMap != nil {
+			if prog, ok := resMap["program"].(map[string]any); ok {
+				if id := stringVal(prog["id"]); id != "" {
+					meta.TargetID = id
+				}
+				if name := stringVal(prog["name"]); name != "" {
+					meta.Summary = summarizeText(redactSensitiveText(name), maxSummaryRunes)
+				}
+			}
+		}
+
+	case toolListProgramRuns:
+		meta.TargetType = "program"
+		if pid := strings.TrimSpace(stringArg(args, "program_id")); pid != "" {
+			meta.TargetID = pid
+		}
+
+	case toolRunProgram, toolGetProgramRun, toolCancelProgramRun:
+		// Never copy stdout/stderr into audit logs; record only run ID and state.
+		meta.TargetType = "program_run"
+		if rid := strings.TrimSpace(stringArg(args, "run_id")); rid != "" {
+			meta.TargetID = rid
+		}
+		if resMap != nil {
+			if runObj, ok := resMap["run"].(map[string]any); ok {
+				if id := stringVal(runObj["id"]); id != "" {
+					meta.TargetID = id
+				}
+				if st := stringVal(runObj["state"]); st != "" {
+					meta.Summary = "state=" + st
+				}
+			}
 		}
 	}
 

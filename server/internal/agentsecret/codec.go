@@ -116,6 +116,15 @@ func (c *Codec) KeyCount() int {
 	return c.keys.KeyCount()
 }
 
+// Keyring exposes the underlying shared data-key ring for sibling server
+// encryption codecs (e.g. Program script storage). Returns nil when unconfigured.
+func (c *Codec) Keyring() *datakey.Keyring {
+	if c == nil {
+		return nil
+	}
+	return c.keys
+}
+
 // Reload reads the key table now (see datakey.Keyring.Reload).
 func (c *Codec) Reload(ctx context.Context) error {
 	if c == nil {

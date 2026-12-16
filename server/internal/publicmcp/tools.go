@@ -338,6 +338,9 @@ func init() {
 			},
 		},
 	}
+	allToolSpecs = append(allToolSpecs, programToolSpecs(
+		wsProp, strProp, intProp, boolProp, readAnnotations, writeAnnotations,
+	)...)
 
 	toolIndex = make(map[string]toolSpec, len(allToolSpecs))
 	for _, spec := range allToolSpecs {

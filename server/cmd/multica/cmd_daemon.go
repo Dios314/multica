@@ -125,6 +125,10 @@ func init() {
 	f.Bool("no-auto-update", false, "Disable periodic CLI self-update (env: MULTICA_DAEMON_AUTO_UPDATE=false)")
 	f.Duration("auto-update-interval", 0, "How often to poll GitHub for a newer release (env: MULTICA_DAEMON_AUTO_UPDATE_INTERVAL)")
 	f.Bool("no-auto-reload", false, "Disable restarting when the multica binary on disk changes version (env: MULTICA_DAEMON_AUTO_RELOAD=false)")
+	f.StringArray("program-dir", nil, "Authorized local directory for Bash Program execution (repeatable; env: MULTICA_PROGRAM_AUTHORIZED_DIRS)")
+	f.String("program-visibility", "", "Program daemon visibility: private or public (env: MULTICA_PROGRAM_VISIBILITY)")
+	f.StringSlice("program-shared-with", nil, "User IDs allowed to execute Programs on this private daemon (env: MULTICA_PROGRAM_SHARED_WITH)")
+	f.String("program-bash-path", "", "Explicit absolute path to bash executable for Program runs (env: MULTICA_PROGRAM_BASH_PATH)")
 	daemonStopCmd.Flags().Bool("force", false, "Wait for graceful shutdown, then force termination if needed")
 
 	daemonLogsCmd.Flags().BoolP("follow", "f", false, "Follow log output")
@@ -151,6 +155,10 @@ func init() {
 	rf.Bool("no-auto-update", false, "Disable periodic CLI self-update (env: MULTICA_DAEMON_AUTO_UPDATE=false)")
 	rf.Duration("auto-update-interval", 0, "How often to poll GitHub for a newer release (env: MULTICA_DAEMON_AUTO_UPDATE_INTERVAL)")
 	rf.Bool("no-auto-reload", false, "Disable restarting when the multica binary on disk changes version (env: MULTICA_DAEMON_AUTO_RELOAD=false)")
+	rf.StringArray("program-dir", nil, "Authorized local directory for Bash Program execution (repeatable; env: MULTICA_PROGRAM_AUTHORIZED_DIRS)")
+	rf.String("program-visibility", "", "Program daemon visibility: private or public (env: MULTICA_PROGRAM_VISIBILITY)")
+	rf.StringSlice("program-shared-with", nil, "User IDs allowed to execute Programs on this private daemon (env: MULTICA_PROGRAM_SHARED_WITH)")
+	rf.String("program-bash-path", "", "Explicit absolute path to bash executable for Program runs (env: MULTICA_PROGRAM_BASH_PATH)")
 
 	df := daemonDiskUsageCmd.Flags()
 	df.Bool("by-workspace", false, "Aggregate output by workspace instead of by run")
@@ -1018,6 +1026,25 @@ func buildDaemonStartArgs(cmd *cobra.Command) []string {
 		args = append(args, "--no-auto-reload")
 	}
 
+	// Program execution authorization must survive a background start/restart;
+	// dropping it would silently unregister the daemon's approved directories.
+	if dirs, _ := cmd.Flags().GetStringArray("program-dir"); len(dirs) > 0 {
+		for _, dir := range dirs {
+			args = append(args, "--program-dir", dir)
+		}
+	}
+	if v := flagString(cmd, "program-visibility"); v != "" {
+		args = append(args, "--program-visibility", v)
+	}
+	if shared, _ := cmd.Flags().GetStringSlice("program-shared-with"); len(shared) > 0 {
+		for _, id := range shared {
+			args = append(args, "--program-shared-with", id)
+		}
+	}
+	if v := flagString(cmd, "program-bash-path"); v != "" {
+		args = append(args, "--program-bash-path", v)
+	}
+
 	// Forward global persistent flags.
 	if v, _ := cmd.Flags().GetString("server-url"); v != "" {
 		args = append(args, "--server-url", v)
@@ -1110,6 +1137,19 @@ func runDaemonForeground(cmd *cobra.Command) error {
 		WorkspacesRoot: workspacesRoot,
 		Profile:        profile,
 		HealthPort:     healthPortForProfile(profile),
+	}
+	if programDirs, _ := cmd.Flags().GetStringArray("program-dir"); len(programDirs) > 0 {
+		overrides.ProgramAuthorizedDirs = programDirs
+		overrides.ProgramBashEnabled = true
+	}
+	if pv := flagString(cmd, "program-visibility"); pv != "" {
+		overrides.ProgramVisibility = pv
+	}
+	if ps, _ := cmd.Flags().GetStringSlice("program-shared-with"); len(ps) > 0 {
+		overrides.ProgramSharedWith = ps
+	}
+	if pb := flagString(cmd, "program-bash-path"); pb != "" {
+		overrides.ProgramBashPath = pb
 	}
 	pollFlag, _ := cmd.Flags().GetDuration("poll-interval")
 	pollOverride, err := resolveDaemonDurationOverride(pollFlag, "MULTICA_DAEMON_POLL_INTERVAL", fileCfg.PollInterval)

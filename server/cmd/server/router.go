@@ -46,6 +46,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/mcpoauth"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/programsecret"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/publicmcp"
 	"github.com/multica-ai/multica/server/internal/realtime"
@@ -262,7 +263,12 @@ func NewRouter(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus, analytics
 type RouterOptions struct {
 	// AgentSecrets seals agent env / args / MCP config at rest. Nil keeps
 	// plaintext storage; main loads it with loadAgentSecrets.
-	AgentSecrets        *agentsecret.Codec
+	AgentSecrets *agentsecret.Codec
+	// ProgramSecrets seals Program bash script versions at rest. When nil,
+	// NewRouterWithOptions inherits AgentSecrets.Keyring() or loads
+	// MULTICA_PROGRAM_DATA_KEY_BASE64; if neither is configured, Program
+	// script writes/reads fail closed.
+	ProgramSecrets      *programsecret.Codec
 	InboxReadMetrics    *obsmetrics.InboxReadMetrics
 	HTTPMetrics         *obsmetrics.HTTPMetrics
 	BusinessMetrics     *obsmetrics.BusinessMetrics
@@ -520,6 +526,18 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	h.AgentSecrets = opts.AgentSecrets
 	if h.TaskService != nil {
 		h.TaskService.AgentSecrets = opts.AgentSecrets
+	}
+	if opts.ProgramSecrets != nil {
+		h.ProgramSecrets = opts.ProgramSecrets
+	} else if opts.AgentSecrets != nil && opts.AgentSecrets.Keyring() != nil {
+		h.ProgramSecrets = programsecret.NewCodec(opts.AgentSecrets.Keyring())
+	} else {
+		pc, pcErr := programsecret.LoadFromEnv()
+		if pcErr != nil {
+			slog.Error("program script encryption disabled: invalid MULTICA_PROGRAM_DATA_KEY_BASE64", "error", pcErr)
+		} else if pc != nil {
+			h.ProgramSecrets = pc
+		}
 	}
 	collabClient, err := collab.NewClient(os.Getenv("COLLAB_INTERNAL_URL"), os.Getenv("COLLAB_SECRET"))
 	if err != nil {
@@ -1898,6 +1916,17 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/cancel-ack", h.AckTaskCancelled)
 
 		r.Post("/workspaces/{workspaceId}/issues/gc-check", h.BatchIssueGCCheck)
+
+		// Program Executor daemon routes
+		r.Route("/program-runs", func(r chi.Router) {
+			r.Post("/register", h.RegisterProgramDaemon)
+			r.Post("/claim", h.ClaimProgramRun)
+			r.Route("/{id}", func(r chi.Router) {
+				r.Post("/start", h.StartProgramRun)
+				r.Post("/heartbeat", h.HeartbeatProgramRun)
+				r.Post("/result", h.SubmitProgramRunResult)
+			})
+		})
 		r.Post("/workspaces/{workspaceId}/gc-check", h.BatchWorkspaceGCCheck)
 		r.Post("/workspaces/{workspaceId}/github/repo-token", h.IssueDaemonGitHubRepoToken)
 		r.Get("/issues/{issueId}/gc-check", h.GetIssueGCCheck)
@@ -2696,6 +2725,23 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				})
 			})
 
+			// Programs (workspace-scoped reusable Bash executors)
+			r.Route("/api/programs", func(r chi.Router) {
+				r.Get("/", h.ListPrograms)
+				r.Post("/", h.CreateProgram)
+				r.Route("/{id}", func(r chi.Router) {
+					r.Get("/", h.GetProgram)
+					r.Put("/", h.UpdateProgram)
+					r.Post("/disable", h.DisableProgram)
+					r.Post("/runs", h.CreateProgramRun)
+					r.Get("/runs", h.ListProgramRuns)
+				})
+			})
+			r.Route("/api/program-runs/{id}", func(r chi.Router) {
+				r.Get("/", h.GetProgramRun)
+				r.Post("/cancel", h.CancelProgramRun)
+			})
+
 			// Squads
 			r.Route("/api/squads", func(r chi.Router) {
 				r.Get("/", h.ListSquads)
@@ -3285,6 +3331,22 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 				r.Get("/", h.GetProject)
 				r.Get("/resources", h.ListProjectResources)
 			})
+		})
+
+		r.Route("/api/programs", func(r chi.Router) {
+			r.Get("/", h.ListPrograms)
+			r.Post("/", h.CreateProgram)
+			r.Route("/{id}", func(r chi.Router) {
+				r.Get("/", h.GetProgram)
+				r.Put("/", h.UpdateProgram)
+				r.Post("/disable", h.DisableProgram)
+				r.Post("/runs", h.CreateProgramRun)
+				r.Get("/runs", h.ListProgramRuns)
+			})
+		})
+		r.Route("/api/program-runs/{id}", func(r chi.Router) {
+			r.Get("/", h.GetProgramRun)
+			r.Post("/cancel", h.CancelProgramRun)
 		})
 
 		r.Get("/api/agents", h.ListAgents)

@@ -451,6 +451,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `doc` | Search, read, and edit workspace docs and folders; reply in doc discussions; view and restore history |
 | `agent`, `skill`, `squad` | Manage agents, skills, and squads |
 | `autopilot` | Manage automations, triggers, and run history |
+| `program` | Manage reusable Bash programs and run history |
 | `workspace` | Create, view, and switch workspaces, and invite members |
 | `repo` | Manage workspace repositories and check them out locally |
 | `daemon`, `runtime` | Start and stop the local daemon; view and manage runtimes |
@@ -582,6 +583,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `skills list/set/add/remove <agent-id>` | Manage attached skills | `--skill-ids` (`set` replaces the full list, `add` appends, `remove` drops only the given skills) |
 | | `mcp list/add/enable/disable/remove <agent-id>` | Assign workspace MCP servers to this agent | Take the server id from `workspace mcp list`. A library entry does nothing until it is added here; `disable` stops sending it without dropping the assignment |
 | `autopilot` | `list/get/create/update/delete` | Manage automations | `create`: `--title`, `--mode` (both required), exactly one of `--agent` / `--squad` / `--squad-id` (required), `--description`, `--issue-title-template`, `--project`, `--subscriber` (repeatable) |
+| `program` | `list/get/create/update/disable/run/runs/result/cancel` | Manage reusable Bash programs and runs; a run executes only in a directory the daemon owner authorized, and saved scripts are encrypted with the server data key (`MULTICA_PROGRAM_DATA_KEY_BASE64` when KMS is not configured) | `list`: `--name`, `--include-disabled`, `--limit`, `--offset`; `get`: `--include-source` (program managers only); `create`: `--name`, `--file`/`--stdin`; `update`/`disable`: `--expected-revision`; `run`: `--project-id`, `--project-resource-id`, `--idempotency-key` (required, caller-stable); `--output json\|table` |
 | | `trigger <id>` | Trigger a run manually | |
 | | `runs <id>` | View run history | |
 | | `trigger-add/trigger-update/trigger-delete/trigger-rotate-url` | Manage schedule and webhook triggers | `trigger-add`: `--kind` (`schedule` or `webhook`), `--cron`, `--timezone` (default UTC), `--label` |
@@ -613,7 +615,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 
 | Command | Subcommand | Purpose | Key flags |
 | --- | --- | --- | --- |
-| `daemon` | `start` | Start the local daemon | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` means no limit), `--max-concurrent-tasks`, `--no-auto-update`; each has a matching `MULTICA_*` environment variable |
+| `daemon` | `start` | Start the local daemon | `--foreground`, `--device-name`, `--runtime-name`, `--workspaces-root`, `--poll-interval`, `--heartbeat-interval`, `--agent-timeout` (`0` means no limit), `--max-concurrent-tasks`, `--no-auto-update`; each has a matching `MULTICA_*` environment variable; Program runs: `--program-dir` (repeatable; directories authorized for Bash program runs, also `MULTICA_PROGRAM_AUTHORIZED_DIRS`), `--program-visibility`, `--program-shared-with`, `--program-bash-path` |
 | | `stop` / `status` / `restart` | Stop, check status, restart (`restart` takes the same flags as `start`) | |
 | | `logs` | View daemon logs | `--follow`, `--lines` |
 | | `disk-usage` | View local disk usage | `--by-workspace`, `--by-task`, `--top` |

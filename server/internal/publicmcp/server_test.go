@@ -370,7 +370,7 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 		Scopes: []string{auth.PATScopeMCPRead},
 	}
 
-	// tools/list must expose only the 8 read tools.
+	// tools/list must expose only the 12 read tools (8 core + 4 program read tools).
 	rec := postMCP(t, svc, "/mcp", readOnlyPAT, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
@@ -386,8 +386,8 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listResp.Result.Tools) != 8 {
-		t.Fatalf("read-only tools count = %d, want 8", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 12 {
+		t.Fatalf("read-only tools count = %d, want 12", len(listResp.Result.Tools))
 	}
 	for _, tool := range listResp.Result.Tools {
 		if spec, _ := lookupTool(tool.Name); spec.write {
@@ -396,7 +396,10 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 	}
 
 	// Calling a write tool directly must be denied before hitting backend.
-	for _, writeTool := range []string{toolCreateIssue, toolUpdateIssue, toolAddComment, toolCreateDoc, toolEditDoc} {
+	for _, writeTool := range []string{
+		toolCreateIssue, toolUpdateIssue, toolAddComment, toolCreateDoc, toolEditDoc,
+		toolCreateProgram, toolUpdateProgram, toolDisableProgram, toolRunProgram, toolCancelProgramRun,
+	} {
 		rec := postMCP(t, svc, "/w/acme/mcp", readOnlyPAT, map[string]any{
 			"jsonrpc": "2.0",
 			"id":      2,
@@ -552,7 +555,7 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 		Scopes:      []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
 	}
 
-	// 1. tools/list returns all 13 tools
+	// 1. tools/list returns all 22 tools (13 core + 9 program tools)
 	rec := postMCP(t, svc, "/w/acme/mcp", rwPAT, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	var listResp struct {
 		Result struct {
@@ -560,8 +563,8 @@ func TestAll13ToolsHappyPathAndActorStamp(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
-	if len(listResp.Result.Tools) != 13 {
-		t.Fatalf("tools/list count = %d, want 13", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 22 {
+		t.Fatalf("tools/list count = %d, want 22", len(listResp.Result.Tools))
 	}
 
 	callTool := func(name string, args map[string]any) map[string]any {

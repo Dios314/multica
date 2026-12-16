@@ -1931,6 +1931,106 @@ type PluginStorage struct {
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
+type Program struct {
+	ID             pgtype.UUID        `json:"id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	Name           string             `json:"name"`
+	NormalizedName string             `json:"normalized_name"`
+	Description    string             `json:"description"`
+	CurrentVersion int64              `json:"current_version"`
+	Revision       int64              `json:"revision"`
+	CreatedBy      pgtype.UUID        `json:"created_by"`
+	UpdatedBy      pgtype.UUID        `json:"updated_by"`
+	DisabledAt     pgtype.Timestamptz `json:"disabled_at"`
+	DisabledBy     pgtype.UUID        `json:"disabled_by"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ProgramClaimRequest struct {
+	DaemonID       string             `json:"daemon_id"`
+	DaemonOwnerID  pgtype.UUID        `json:"daemon_owner_id"`
+	ClaimRequestID string             `json:"claim_request_id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	RunID          pgtype.UUID        `json:"run_id"`
+	ClaimID        pgtype.UUID        `json:"claim_id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
+type ProgramDaemon struct {
+	WorkspaceID                 pgtype.UUID        `json:"workspace_id"`
+	DaemonID                    string             `json:"daemon_id"`
+	OwnerID                     pgtype.UUID        `json:"owner_id"`
+	DeviceName                  string             `json:"device_name"`
+	BashSupported               bool               `json:"bash_supported"`
+	Visibility                  string             `json:"visibility"`
+	SharedWith                  []pgtype.UUID      `json:"shared_with"`
+	AuthorizedPaths             []string           `json:"authorized_paths"`
+	ClaimScanCursorCreatedAt    pgtype.Timestamptz `json:"claim_scan_cursor_created_at"`
+	ClaimScanCursorID           pgtype.UUID        `json:"claim_scan_cursor_id"`
+	ResourceScanCursorCreatedAt pgtype.Timestamptz `json:"resource_scan_cursor_created_at"`
+	ResourceScanCursorID        pgtype.UUID        `json:"resource_scan_cursor_id"`
+	LastSeenAt                  pgtype.Timestamptz `json:"last_seen_at"`
+	CreatedAt                   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ProgramRun struct {
+	ID                     pgtype.UUID        `json:"id"`
+	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
+	ProgramID              pgtype.UUID        `json:"program_id"`
+	ProgramVersion         int64              `json:"program_version"`
+	SourceSha256           string             `json:"source_sha256"`
+	ProjectID              pgtype.UUID        `json:"project_id"`
+	ProjectResourceID      pgtype.UUID        `json:"project_resource_id"`
+	ResourceFingerprint    string             `json:"resource_fingerprint"`
+	DaemonID               string             `json:"daemon_id"`
+	DaemonOwnerID          pgtype.UUID        `json:"daemon_owner_id"`
+	SourceKind             string             `json:"source_kind"`
+	SourceID               string             `json:"source_id"`
+	EventID                string             `json:"event_id"`
+	IssueID                pgtype.UUID        `json:"issue_id"`
+	TargetFingerprint      []byte             `json:"target_fingerprint"`
+	InitiatorActorType     string             `json:"initiator_actor_type"`
+	InitiatorActorID       pgtype.UUID        `json:"initiator_actor_id"`
+	InitiatorUserID        pgtype.UUID        `json:"initiator_user_id"`
+	InitiatingPrincipalIds []pgtype.UUID      `json:"initiating_principal_ids"`
+	State                  string             `json:"state"`
+	ClaimID                pgtype.UUID        `json:"claim_id"`
+	ClaimRequestID         pgtype.Text        `json:"claim_request_id"`
+	LeaseTokenHash         pgtype.Text        `json:"lease_token_hash"`
+	LeaseClaimedAt         pgtype.Timestamptz `json:"lease_claimed_at"`
+	LeaseExpiresAt         pgtype.Timestamptz `json:"lease_expires_at"`
+	StartConsumedAt        pgtype.Timestamptz `json:"start_consumed_at"`
+	ExecutionDeadlineAt    pgtype.Timestamptz `json:"execution_deadline_at"`
+	CancelRequestedAt      pgtype.Timestamptz `json:"cancel_requested_at"`
+	CancelledByActorType   pgtype.Text        `json:"cancelled_by_actor_type"`
+	CancelledByActorID     pgtype.UUID        `json:"cancelled_by_actor_id"`
+	StartedAt              pgtype.Timestamptz `json:"started_at"`
+	FinishedAt             pgtype.Timestamptz `json:"finished_at"`
+	ResultStdout           string             `json:"result_stdout"`
+	ResultStderr           string             `json:"result_stderr"`
+	ResultExitcode         pgtype.Int4        `json:"result_exitcode"`
+	ResultStdoutTruncated  bool               `json:"result_stdout_truncated"`
+	ResultStderrTruncated  bool               `json:"result_stderr_truncated"`
+	ResultReason           string             `json:"result_reason"`
+	ResultDigest           pgtype.Text        `json:"result_digest"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ProgramVersion struct {
+	ID           pgtype.UUID        `json:"id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	ProgramID    pgtype.UUID        `json:"program_id"`
+	Version      int64              `json:"version"`
+	SourceSealed []byte             `json:"source_sealed"`
+	SourceSha256 string             `json:"source_sha256"`
+	SourceBytes  int32              `json:"source_bytes"`
+	CreatedBy    pgtype.UUID        `json:"created_by"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
 type Project struct {
 	ID             pgtype.UUID        `json:"id"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`

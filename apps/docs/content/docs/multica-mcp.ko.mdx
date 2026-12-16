@@ -92,11 +92,13 @@ CI, 스크립트 또는 브라우저 OAuth를 지원하지 않는 클라이언�
 
 ### 13개의 선별된 도구
 
-읽기 도구(`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`.
+읽기 도구(`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_programs`, `get_program`, `list_program_runs`, `get_program_run`.
 
-쓰기 도구(`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
+쓰기 도구(`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`, `create_program`, `update_program`, `disable_program`, `run_program`, `cancel_program_run`.
 
 모든 호출은 워크스페이스 멤버 권한, 비공개 프로젝트·문서 ACL 및 머신 자격 증명 보호 규칙을 적용합니다. 읽기 전용 권한에서는 쓰기 도구가 숨겨지고 서버에서 거부됩니다.
+
+Program 도구는 API와 동일합니다. `list_programs`는 `name` 필터와 `limit`, `offset`을 받고, `get_program`은 프로그램 관리자가 `include_source`를 전달한 경우에만 스크립트 소스를 반환하며, `run_program`은 호출자가 안정적으로 재사용하는 `idempotency_key`를 필수로 요구합니다. 같은 키로 다시 요청하면 새 실행이 만들어지지 않고 원래 실행이 반환됩니다.
 
 ### 읽기 전용 MCP Resources
 

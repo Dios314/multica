@@ -615,6 +615,21 @@ deleted_lark_user_bindings AS (
 ),
 deleted_lark_binding_tokens AS (
     DELETE FROM lark_binding_token WHERE workspace_id = $1
+),
+deleted_program_claim_requests AS (
+    DELETE FROM program_claim_request WHERE workspace_id = $1
+),
+deleted_program_runs AS (
+    DELETE FROM program_run WHERE workspace_id = $1
+),
+deleted_program_daemons AS (
+    DELETE FROM program_daemon WHERE workspace_id = $1
+),
+deleted_program_versions AS (
+    DELETE FROM program_version WHERE workspace_id = $1
+),
+deleted_programs AS (
+    DELETE FROM program WHERE workspace_id = $1
 )
 -- Keep the two-system cleanup ledger until object storage has been settled.
 -- Moving every row out of pending also prevents a concurrent media bind from
