@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS idx_program_workflow_entry_pending;

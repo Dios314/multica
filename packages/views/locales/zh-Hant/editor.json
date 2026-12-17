@@ -111,6 +111,7 @@
   "mention": {
     "group_users": "成員",
     "group_agents": "AI 代理",
+    "group_programs": "Program",
     "group_recent_mentions": "最近",
     "group_issues": "任務",
     "group_projects": "專案",
@@ -118,6 +119,7 @@
     "all_members": "所有成員",
     "agent_badge": "AI 代理",
     "squad_badge": "小隊",
+    "program_badge": "Program",
     "searching": "搜尋中...",
     "no_results": "無結果",
     "group_current": "當前頁面",

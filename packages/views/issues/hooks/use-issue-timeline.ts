@@ -188,6 +188,12 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       (payload: unknown) => {
         const { comment } = payload as CommentCreatedPayload;
         if (comment.issue_id !== issueId) return;
+        // Program result comments broadcast inert empty content; refetch the
+        // authorized timeline query instead of caching the redacted stub.
+        if (comment.author_type === "program" || Boolean(comment.program_run_id)) {
+          void qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+          return;
+        }
         // Reconcile any matching optimistic pending bubble before appending so
         // the server entry replaces it in place with zero duplicate flash.
         usePendingCommentsStore.getState().matchIncomingComment(issueId, comment);
@@ -203,6 +209,10 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       (payload: unknown) => {
         const { comment } = payload as CommentUpdatedPayload;
         if (comment.issue_id !== issueId) return;
+        if (comment.author_type === "program" || Boolean(comment.program_run_id)) {
+          void qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+          return;
+        }
         applyCommentSnapshot(qc, issueId, comment);
       },
       [qc, issueId],
@@ -221,6 +231,10 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       (payload: unknown) => {
         const { comment } = payload as CommentResolvedPayload;
         if (comment.issue_id !== issueId) return;
+        if (comment.author_type === "program" || Boolean(comment.program_run_id)) {
+          void qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+          return;
+        }
         applyCommentSnapshot(qc, issueId, comment);
       },
       [qc, issueId],
@@ -233,6 +247,10 @@ export function useIssueTimeline(issueId: string, userId?: string, focusCommentI
       (payload: unknown) => {
         const { comment } = payload as CommentUnresolvedPayload;
         if (comment.issue_id !== issueId) return;
+        if (comment.author_type === "program" || Boolean(comment.program_run_id)) {
+          void qc.invalidateQueries({ queryKey: issueKeys.timeline(issueId) });
+          return;
+        }
         applyCommentSnapshot(qc, issueId, comment);
       },
       [qc, issueId],

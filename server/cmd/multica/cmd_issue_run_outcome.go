@@ -52,16 +52,28 @@ func issueRunOutcomeNote(o *issueRunOutcome, noStart bool) string {
 
 func blockedRunReason(code string) string {
 	text := map[string]string{
-		"issue_in_triage":         "the issue is in Triage; accept it first",
-		"agent_runtime_required":  "the assignee has no runtime; bind it to one",
-		"target_unavailable":      "the assignee is archived or no longer exists",
-		"runtime_offline":         "the assignee's runtime is offline",
-		"runtime_unusable":        "the assignee's agent CLI cannot run on its runtime",
-		"runtime_profile_missing": "the assignee's runtime is missing a required profile",
-		"runtime_access_denied":   "the assignee's owner cannot use its runtime",
-		"invocation_not_allowed":  "you may not invoke the assignee",
-		"attribution_blocked":     "no responsible person could be resolved for the run",
-		"project_access_blocked":  "the run's people cannot access the issue's project",
+		"issue_in_triage":              "the issue is in Triage; accept it first",
+		"agent_runtime_required":       "the assignee has no runtime; bind it to one",
+		"target_unavailable":           "the assignee is archived or no longer exists",
+		"runtime_offline":              "the assignee's runtime is offline",
+		"runtime_unusable":             "the assignee's agent CLI cannot run on its runtime",
+		"runtime_profile_missing":      "the assignee's runtime is missing a required profile",
+		"runtime_access_denied":        "the assignee's owner cannot use its runtime",
+		"invocation_not_allowed":       "you may not invoke the assignee",
+		"attribution_blocked":          "no responsible person could be resolved for the run",
+		"project_access_blocked":       "the run's people cannot access the issue's project",
+		"program_not_found":            "the program was not found or is not accessible",
+		"program_disabled":             "the program is disabled",
+		"program_version_unavailable":  "the program has no runnable version",
+		"project_required":             "the issue must belong to a project",
+		"project_access_denied":        "the caller cannot access the issue's project",
+		"local_directory_required":     "the project has no approved local directory",
+		"local_directory_ambiguous":    "the project has multiple local directories",
+		"local_directory_not_approved": "the project's local directory is not approved for this program",
+		"daemon_offline":               "the bound daemon is offline",
+		"daemon_unavailable":           "the bound daemon is unavailable",
+		"daemon_access_denied":         "the caller cannot execute on the bound daemon",
+		"bash_unsupported":             "the bound daemon does not support Bash execution",
 	}[code]
 	if text == "" {
 		return code
@@ -71,6 +83,9 @@ func blockedRunReason(code string) string {
 
 // reportIssueRunOutcome prints the note for a single-issue write to w.
 func reportIssueRunOutcome(w io.Writer, result map[string]any, noStart bool) {
+	if programRunID := strVal(result, "program_run_id"); programRunID != "" {
+		fmt.Fprintf(w, "Program run queued: %s.\n", programRunID)
+	}
 	raw, _ := result["run_outcome"].(map[string]any)
 	if raw == nil {
 		return

@@ -101,6 +101,10 @@ multica issue assign MUL-42 --unassign
 
 如果指派或狀態變更沒有啟動執行（例如任務仍在 `backlog` 中，或 AI 代理沒有綁定執行時），命令會在 stderr 中說明原因。傳入 `--no-start` 時，僅當該選項確實抑制了本次變更原本會觸發的執行（例如流轉到由 AI 代理處理的工作流步驟）時才在 stderr 輸出提示，其餘未啟動執行的情況保持靜默。`issue batch update` 會在原因欄位顯示同樣的說明。
 
+## 指派給 Program
+
+你也可以將任務指派給工作區內已啟用的 Bash **Program**（`assignee_type: "program"`、`assignee_id: "<program-uuid>"`；CLI 請使用 `--to program:<uuid>` 或 `--to-id <uuid>`）。每次有效的指派變更都會針對該任務所屬專案中唯一已批准的本機目錄建立一次 Program 執行，不會呼叫 AI 模型。改派或清除負責人會攔截舊代次的待執行任務，每次終態執行都會發布一則唯讀結果留言（`{"stdout","stderr","exitcode"}`），並附帶獨立的 `program_id` 與 `run_id`。 在 Web 與桌面應用中，從負責人選擇器的 **Programs** 分組選取 Program；選擇器提交的是 Program 的 UUID，而非同名的成員或智能體，且只列出已啟用的 Program。
+
 ## 接下來
 
 - [在評論中 @ AI 代理](/mentioning-agents) — 不改變負責人，處理新的問題。

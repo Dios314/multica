@@ -48,6 +48,12 @@ type CommentResponse struct {
 	PinnedByType   *string `json:"pinned_by_type"`
 	PinnedByID     *string `json:"pinned_by_id"`
 	SourceTaskID   *string `json:"source_task_id,omitempty"`
+	// Program results are server-authored and immutable. These fields are
+	// omitted for ordinary comments and cannot be supplied by clients.
+	ProgramID     *string                   `json:"program_id,omitempty"`
+	RunID         *string                   `json:"run_id,omitempty"`
+	ProgramRunID  *string                   `json:"program_run_id,omitempty"`
+	ProgramResult *CommentProgramResultMeta `json:"program_result,omitempty"`
 	// DeletedAt marks a tombstone: a comment deleted while it still had
 	// replies (#8296). Its content is empty and it carries no attachments or
 	// reactions; it stays only so the replies keep their direct parent.
@@ -65,7 +71,7 @@ type CommentResponse struct {
 	ActorSource      *string              `json:"actor_source,omitempty"`
 	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
 	Reactions        []ReactionResponse   `json:"reactions"`
-	Attachments   []AttachmentResponse `json:"attachments"`
+	Attachments      []AttachmentResponse `json:"attachments"`
 	// Orientation stats — populated only on the roots_only path and omitted in
 	// every other mode, so the default response shape stays byte-identical for
 	// existing callers. ReplyCount is the number of descendants in the thread;
@@ -118,10 +124,11 @@ type CommentResponse struct {
 // mention it rendered without the server echoing a private target's name/owner.
 // reason_code is the stable, enumeration-safe admission reason.
 type CommentTriggerOutcome struct {
-	TargetType string             `json:"target_type"` // "agent" | "squad"
-	TargetID   string             `json:"target_id"`
-	Status     DispatchStatus     `json:"status"` // queued | coalesced | deferred | blocked
-	ReasonCode DispatchReasonCode `json:"reason_code"`
+	TargetType   string             `json:"target_type"` // "agent" | "squad" | "program"
+	TargetID     string             `json:"target_id"`
+	Status       DispatchStatus     `json:"status"` // queued | coalesced | deferred | blocked
+	ReasonCode   DispatchReasonCode `json:"reason_code"`
+	ProgramRunID *string            `json:"program_run_id,omitempty"`
 }
 
 func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments []AttachmentResponse) CommentResponse {
@@ -131,31 +138,39 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 	if attachments == nil {
 		attachments = []AttachmentResponse{}
 	}
-	return CommentResponse{
-		ID:             uuidToString(c.ID),
-		IssueID:        uuidToString(c.IssueID),
-		AuthorType:     c.AuthorType,
-		AuthorID:       uuidToString(c.AuthorID),
-		Content:        c.Content,
-		Type:           c.Type,
-		ParentID:       uuidToPtr(c.ParentID),
-		CreatedAt:      timestampToString(c.CreatedAt),
-		UpdatedAt:      timestampToString(c.UpdatedAt),
-		Revision:       c.Revision,
-		ResolvedAt:     timestampToPtr(c.ResolvedAt),
-		ResolvedByType: textToPtr(c.ResolvedByType),
-		ResolvedByID:   uuidToPtr(c.ResolvedByID),
-		PinnedAt:       timestampToPtr(c.PinnedAt),
-		PinnedByType:   textToPtr(c.PinnedByType),
-		PinnedByID:     uuidToPtr(c.PinnedByID),
+	resp := CommentResponse{
+		ID:               uuidToString(c.ID),
+		IssueID:          uuidToString(c.IssueID),
+		AuthorType:       c.AuthorType,
+		AuthorID:         uuidToString(c.AuthorID),
+		Content:          c.Content,
+		Type:             c.Type,
+		ParentID:         uuidToPtr(c.ParentID),
+		CreatedAt:        timestampToString(c.CreatedAt),
+		UpdatedAt:        timestampToString(c.UpdatedAt),
+		Revision:         c.Revision,
+		ResolvedAt:       timestampToPtr(c.ResolvedAt),
+		ResolvedByType:   textToPtr(c.ResolvedByType),
+		ResolvedByID:     uuidToPtr(c.ResolvedByID),
+		PinnedAt:         timestampToPtr(c.PinnedAt),
+		PinnedByType:     textToPtr(c.PinnedByType),
+		PinnedByID:       uuidToPtr(c.PinnedByID),
 		SourceTaskID:     uuidToPtr(c.SourceTaskID),
+		ProgramRunID:     uuidToPtr(c.ProgramRunID),
 		DeletedAt:        timestampToPtr(c.DeletedAt),
 		QuickActionID:    uuidToPtr(c.QuickActionID),
 		ActorSource:      textToPtr(c.ActorSource),
 		ActorSourceLabel: textToPtr(c.ActorSourceLabel),
 		Reactions:        reactions,
-		Attachments:    attachments,
+		Attachments:      attachments,
 	}
+	if c.AuthorType == "program" && c.AuthorID.Valid {
+		resp.ProgramID = uuidToPtr(c.AuthorID)
+	}
+	if c.ProgramRunID.Valid {
+		resp.RunID = uuidToPtr(c.ProgramRunID)
+	}
+	return resp
 }
 
 // commentBodyMaxBytes bounds a comment request before it is decoded, so an
@@ -663,13 +678,23 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 			resp[i].FoldedCount = &fc
 		}
 		// Apply the summary projection last so it clips whatever content the
-		// chosen read mode produced, uniformly across every mode.
-		if summary {
+		// chosen read mode produced, uniformly across every mode. Program
+		// result comments are projected separately below so summary mode never
+		// clips JSON in half.
+		if summary && c.AuthorType != "program" && !c.ProgramRunID.Valid {
 			clipped, truncated := summarizeContent(resp[i].Content)
 			resp[i].Content = clipped
 			resp[i].ContentTruncated = &truncated
 		}
 	}
+
+	projected, projErr := h.projectProgramResultComments(r.Context(), r, issue, result.Comments, resp, summary)
+	if projErr != nil {
+		slog.Warn("project program result comments failed", append(logger.RequestAttrs(r), "error", projErr, "issue_id", issueID)...)
+		writeError(w, http.StatusInternalServerError, "failed to load comments")
+		return
+	}
+	resp = projected
 
 	// Emit the next cursor as response headers when the page is likely not
 	// the last one. The cursor's meaning is context-dependent: under recent
@@ -798,22 +823,22 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 			replies := make([]db.Comment, 0, len(rows))
 			for _, r := range rows {
 				c := db.Comment{
-					ID:             r.ID,
-					IssueID:        r.IssueID,
-					AuthorType:     r.AuthorType,
-					AuthorID:       r.AuthorID,
-					Content:        r.Content,
-					Type:           r.Type,
-					CreatedAt:      r.CreatedAt,
-					UpdatedAt:      r.UpdatedAt,
-					ParentID:       r.ParentID,
-					WorkspaceID:    r.WorkspaceID,
-					ResolvedAt:     r.ResolvedAt,
-					ResolvedByType: r.ResolvedByType,
-					ResolvedByID:   r.ResolvedByID,
-					PinnedAt:       r.PinnedAt,
-					PinnedByType:   r.PinnedByType,
-					PinnedByID:     r.PinnedByID,
+					ID:               r.ID,
+					IssueID:          r.IssueID,
+					AuthorType:       r.AuthorType,
+					AuthorID:         r.AuthorID,
+					Content:          r.Content,
+					Type:             r.Type,
+					CreatedAt:        r.CreatedAt,
+					UpdatedAt:        r.UpdatedAt,
+					ParentID:         r.ParentID,
+					WorkspaceID:      r.WorkspaceID,
+					ResolvedAt:       r.ResolvedAt,
+					ResolvedByType:   r.ResolvedByType,
+					ResolvedByID:     r.ResolvedByID,
+					PinnedAt:         r.PinnedAt,
+					PinnedByType:     r.PinnedByType,
+					PinnedByID:       r.PinnedByID,
 					SourceTaskID:     r.SourceTaskID,
 					QuickActionID:    r.QuickActionID,
 					ActorSource:      r.ActorSource,
@@ -898,23 +923,24 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 		replies := make([]db.Comment, 0, len(rows))
 		for _, r := range rows {
 			c := db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
+				ProgramRunID:     r.ProgramRunID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
 				ActorSourceLabel: r.ActorSourceLabel,
@@ -992,23 +1018,24 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				continue
 			}
 			comments = append(comments, db.Comment{
-				ID:             r.ID,
-				IssueID:        r.IssueID,
-				AuthorType:     r.AuthorType,
-				AuthorID:       r.AuthorID,
-				Content:        r.Content,
-				Type:           r.Type,
-				CreatedAt:      r.CreatedAt,
-				UpdatedAt:      r.UpdatedAt,
-				ParentID:       r.ParentID,
-				WorkspaceID:    r.WorkspaceID,
-				ResolvedAt:     r.ResolvedAt,
-				ResolvedByType: r.ResolvedByType,
-				ResolvedByID:   r.ResolvedByID,
-				PinnedAt:       r.PinnedAt,
-				PinnedByType:   r.PinnedByType,
-				PinnedByID:     r.PinnedByID,
+				ID:               r.ID,
+				IssueID:          r.IssueID,
+				AuthorType:       r.AuthorType,
+				AuthorID:         r.AuthorID,
+				Content:          r.Content,
+				Type:             r.Type,
+				CreatedAt:        r.CreatedAt,
+				UpdatedAt:        r.UpdatedAt,
+				ParentID:         r.ParentID,
+				WorkspaceID:      r.WorkspaceID,
+				ResolvedAt:       r.ResolvedAt,
+				ResolvedByType:   r.ResolvedByType,
+				ResolvedByID:     r.ResolvedByID,
+				PinnedAt:         r.PinnedAt,
+				PinnedByType:     r.PinnedByType,
+				PinnedByID:       r.PinnedByID,
 				SourceTaskID:     r.SourceTaskID,
+				ProgramRunID:     r.ProgramRunID,
 				QuickActionID:    r.QuickActionID,
 				ActorSource:      r.ActorSource,
 				ActorSourceLabel: r.ActorSourceLabel,
@@ -1073,7 +1100,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 					ParentID: r.ParentID, WorkspaceID: r.WorkspaceID, ResolvedAt: r.ResolvedAt,
 					ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 					PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
-					SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
+					SourceTaskID: r.SourceTaskID, ProgramRunID: r.ProgramRunID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
 					DeletedAt: r.DeletedAt,
 				}
 				stats[uuidToString(r.ID)] = rootStat{
@@ -1115,7 +1142,7 @@ func (h *Handler) fetchCommentsForList(ctx context.Context, args fetchCommentsAr
 				ParentID: r.ParentID, WorkspaceID: r.WorkspaceID, ResolvedAt: r.ResolvedAt,
 				ResolvedByType: r.ResolvedByType, ResolvedByID: r.ResolvedByID,
 				PinnedAt: r.PinnedAt, PinnedByType: r.PinnedByType, PinnedByID: r.PinnedByID,
-				SourceTaskID: r.SourceTaskID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
+				SourceTaskID: r.SourceTaskID, ProgramRunID: r.ProgramRunID, QuickActionID: r.QuickActionID, ActorSource: r.ActorSource, ActorSourceLabel: r.ActorSourceLabel, Revision: r.Revision,
 				DeletedAt: r.DeletedAt,
 			}
 			stats[uuidToString(r.ID)] = rootStat{
@@ -1539,10 +1566,12 @@ type CommentTriggerPreviewRequest struct {
 
 type CommentTriggerPreviewResponse struct {
 	Agents []CommentTriggerAgentResponse `json:"agents"`
-	// Blocked lists explicit @agent / @squad mentions that will NOT trigger if
-	// this comment is posted as-is (MUL-4525 §2). Additive: old clients ignore
-	// it. It lets the composer warn before sending instead of the user only
-	// discovering the silent no-op afterwards.
+	// Programs lists explicit @Program mentions that will admit a Run if this
+	// comment is posted or edited as-is.
+	Programs []CommentTriggerProgramResponse `json:"programs,omitempty"`
+	// Blocked lists explicit @agent / @squad / @program mentions that will NOT
+	// trigger if this comment is posted as-is (MUL-4525 §2). Additive: old
+	// clients ignore it.
 	Blocked []CommentTriggerOutcome `json:"blocked,omitempty"`
 }
 
@@ -1692,6 +1721,17 @@ func (h *Handler) PreviewCommentTriggers(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	programTriggers, programBlocked := h.previewCommentProgramMentions(r.Context(), r, issue, editingComment, content)
+	mentions := util.ParseMentions(content)
+	if !isNoteComment(content) && hasProgramMention(mentions) && !hasAgentOrSquadMention(mentions) {
+		writeJSON(w, http.StatusOK, CommentTriggerPreviewResponse{
+			Agents:   []CommentTriggerAgentResponse{},
+			Programs: programTriggers,
+			Blocked:  programBlocked,
+		})
+		return
+	}
+
 	actorType, actorID := h.resolveActor(r, userID, uuidToString(issue.WorkspaceID))
 	opts.OriginatorUserID = h.invokeOriginatorFromRequest(r, actorType, actorID)
 	if actorType == "agent" {
@@ -1703,9 +1743,11 @@ func (h *Handler) PreviewCommentTriggers(w http.ResponseWriter, r *http.Request)
 	if len(triggers) == 0 && mentionTargetsAllRefused(targets) {
 		triggers = h.agentCommentFallbackTriggers(r.Context(), issue, content, parentComment, actorType, actorID, opts)
 	}
+	blocked := append(programBlocked, commentBlockedTargetOutcomes(targets)...)
 	resp := CommentTriggerPreviewResponse{
-		Agents:  make([]CommentTriggerAgentResponse, 0, len(triggers)),
-		Blocked: commentBlockedTargetOutcomes(targets),
+		Agents:   make([]CommentTriggerAgentResponse, 0, len(triggers)),
+		Programs: programTriggers,
+		Blocked:  blocked,
 	}
 	for _, trigger := range triggers {
 		resp.Agents = append(resp.Agents, h.commentAgentTriggerToResponse(trigger))
@@ -1978,7 +2020,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		SuppressedAgentIds: suppressAgentIDs,
 	}
 	var created db.CreateCommentRow
+	var programOutcomes []CommentTriggerOutcome
 	var err error
+	activePrograms := activeProgramMentionIDs(req.Content)
 	if len(attachmentIDs) > 0 {
 		// A comment and the attachments it was posted with are one visible
 		// change, and one database outcome. Committing the comment first leaves
@@ -2035,6 +2079,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 				UploaderID:    parseUUID(authorID),
 			})
 		}
+		if err == nil && len(activePrograms) > 0 {
+			programOutcomes, err = h.admitProgramMentionsInTx(r.Context(), qtx, r, issue, created.Comment(), activePrograms)
+		}
 		if err == nil {
 			err = tx.Commit(r.Context())
 		}
@@ -2043,7 +2090,18 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			if err := idem.claim(r.Context(), q, createParams.ID); err != nil {
 				return db.CreateCommentRow{}, err
 			}
-			return q.CreateComment(r.Context(), createParams)
+			row, createErr := q.CreateComment(r.Context(), createParams)
+			if createErr != nil {
+				return db.CreateCommentRow{}, createErr
+			}
+			if len(activePrograms) > 0 {
+				var pErr error
+				programOutcomes, pErr = h.admitProgramMentionsInTx(r.Context(), q, r, issue, row.Comment(), activePrograms)
+				if pErr != nil {
+					return db.CreateCommentRow{}, pErr
+				}
+			}
+			return row, nil
 		})
 	}
 	if errors.Is(err, errCommentIdempotencyClaimed) {
@@ -2092,7 +2150,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// The comment is already saved; a blocked mention must not fail the whole
 	// request. Surface the per-target outcomes so the client can show partial
 	// success instead of a silent no-op (MUL-4525 §2).
-	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
+	outcomes, unrouted := h.triggerTasksForCommentWithProgramOutcomes(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer, programOutcomes)
 	resp.TriggerOutcomes = outcomes
 	if unrouted && delegatedFromTaskID.Valid {
 		// A self-scheduled wakeup also carries a source task. Only hint
@@ -2152,8 +2210,19 @@ func isNoteComment(content string) bool {
 // steer names the running turns the author chose: a recipient whose chosen
 // turn is still running receives this comment there instead of a follow-up run.
 func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest) ([]CommentTriggerOutcome, bool) {
+	return h.triggerTasksForCommentWithProgramOutcomes(ctx, issue, comment, parentComment, actorType, actorID, originatorUserID, suppressAgentIDs, steer, nil)
+}
+
+func (h *Handler) triggerTasksForCommentWithProgramOutcomes(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest, programOutcomes []CommentTriggerOutcome) ([]CommentTriggerOutcome, bool) {
 	if isNoteComment(comment.Content) {
 		return nil, false
+	}
+	mentions := util.ParseMentions(comment.Content)
+	if hasProgramMention(mentions) && !hasAgentOrSquadMention(mentions) {
+		// A Program mention is always deliberate. Even when blocked or retained
+		// across an edit, a Program-only request must never fall through to
+		// implicit assignee, thread, or agent conversation routing.
+		return programOutcomes, false
 	}
 	handoffPlan := &squadHandoffPlan{}
 	triggers, targets := h.computeCommentAgentTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
@@ -2170,6 +2239,7 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 		enqueued[agentID] = result
 	}
 	outcomes := commentTriggerOutcomes(targets, enqueued)
+	outcomes = append(programOutcomes, outcomes...)
 	// An agent has nobody watching the blocked-mention response, so a hand-off
 	// whose every named target was refused — at resolution (a mistyped id, an
 	// archived agent) or at enqueue (no project access) — would otherwise wake
@@ -2923,6 +2993,11 @@ func (h *Handler) computeCommentAgentTriggers(ctx context.Context, issue db.Issu
 			triggers, targets = h.applyDirectSquadHandoff(ctx, issue, handoffAuthor, triggers, targets, opts)
 		}
 		return triggers, targets
+	}
+	// A Program-only mention is always deliberate and never falls through to
+	// implicit assignee, thread-parent, or conversation Agent routing.
+	if hasProgramMention(mentions) {
+		return nil, nil
 	}
 	// A member who @mentions people (a member or @all) and no agent/squad is
 	// talking to humans, so the implicit fallbacks stay quiet. An agent's
@@ -3722,6 +3797,10 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "comment not found")
 		return
 	}
+	if existing.ProgramRunID.Valid || existing.AuthorType == "program" {
+		writeError(w, http.StatusForbidden, "program result comments are immutable")
+		return
+	}
 	if !h.requireIssueIDVisible(w, r, workspaceID, existing.IssueID, http.StatusNotFound, "comment not found") {
 		return
 	}
@@ -3868,8 +3947,30 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		updateParams.ExpectedRevision = pgtype.Int8{Int64: *req.ExpectedRevision, Valid: true}
 	}
 	var comment db.Comment
+	var lockedOldContent string
+	var editProgramOutcomes []CommentTriggerOutcome
 	var issueRevision int64
 	var issueUpdatedAt, issueLastActivityAt pgtype.Timestamptz
+	admitEditedPrograms := func(q *db.Queries, updated db.UpdateCommentRow) error {
+		lockedOldContent = updated.PreviousContent
+		if lockedOldContent == updated.Content {
+			return nil
+		}
+		addedPrograms := newlyActiveProgramMentionIDs(lockedOldContent, updated.Content)
+		if len(addedPrograms) == 0 {
+			return nil
+		}
+		iss, issErr := q.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{
+			ID:          updated.IssueID,
+			WorkspaceID: updated.WorkspaceID,
+		})
+		if issErr != nil {
+			return issErr
+		}
+		var pErr error
+		editProgramOutcomes, pErr = h.admitProgramMentionsInTx(r.Context(), q, r, iss, updated.Comment(), addedPrograms)
+		return pErr
+	}
 	transactionalEdit := replaceAttachments || (oldContent != req.Content && strictContentEdit)
 	if transactionalEdit {
 		// Strict body edits, attachment-set edits, and cancellation of tasks built
@@ -3954,6 +4055,9 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err == nil {
+			err = admitEditedPrograms(qtx, updated)
+		}
+		if err == nil {
 			err = tx.Commit(r.Context())
 		}
 		if err != nil {
@@ -3968,7 +4072,14 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	} else {
 		var updated db.UpdateCommentRow
 		updated, err = wakeupWrite(h, r, func(q *db.Queries) (db.UpdateCommentRow, error) {
-			return q.UpdateComment(r.Context(), updateParams)
+			row, updErr := q.UpdateComment(r.Context(), updateParams)
+			if updErr != nil {
+				return db.UpdateCommentRow{}, updErr
+			}
+			if pErr := admitEditedPrograms(q, row); pErr != nil {
+				return db.UpdateCommentRow{}, pErr
+			}
+			return row, nil
 		})
 		if err == nil {
 			comment = updated.Comment()
@@ -4021,7 +4132,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		}
 
 		h.retriggerCancelledTaskSurvivors(r.Context(), issue, cancelled, existing.ID)
-		outcomes, _ := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), suppressAgentIDs, commentSteerRequest{})
+		outcomes, _ := h.triggerTasksForCommentWithProgramOutcomes(r.Context(), issue, comment, parentComment, actorType, actorID, h.invokeOriginatorFromRequest(r, actorType, actorID), suppressAgentIDs, commentSteerRequest{}, editProgramOutcomes)
 		return outcomes
 	}
 
@@ -4072,6 +4183,10 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		writeError(w, http.StatusNotFound, "comment not found")
+		return
+	}
+	if comment.ProgramRunID.Valid || comment.AuthorType == "program" {
+		writeError(w, http.StatusForbidden, "program result comments are immutable")
 		return
 	}
 	if !h.requireIssueIDVisible(w, r, workspaceID, comment.IssueID, http.StatusNotFound, "comment not found") {
@@ -4548,6 +4663,21 @@ func (h *Handler) loadCommentForActor(w http.ResponseWriter, r *http.Request) (d
 	if !h.requireIssueIDVisible(w, r, workspaceID, comment.IssueID, http.StatusNotFound, "comment not found") {
 		return db.Comment{}, "", "", "", false
 	}
+	if comment.AuthorType == "program" || comment.ProgramRunID.Valid {
+		issue, issErr := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{
+			ID:          comment.IssueID,
+			WorkspaceID: comment.WorkspaceID,
+		})
+		if issErr != nil {
+			writeError(w, http.StatusNotFound, "comment not found")
+			return db.Comment{}, "", "", "", false
+		}
+		projected, projErr := h.projectProgramResultComments(r.Context(), r, issue, []db.Comment{comment}, []CommentResponse{commentToResponse(comment, nil, nil)}, false)
+		if projErr != nil || len(projected) == 0 {
+			writeError(w, http.StatusNotFound, "comment not found")
+			return db.Comment{}, "", "", "", false
+		}
+	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	return comment, workspaceID, actorType, actorID, true
 }
@@ -4624,17 +4754,20 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 		h.publish(protocol.EventCommentUnresolved, workspaceID, actorType, actorID, map[string]any{"comment": clearedResp})
 	}
 
-	grouped := h.groupReactions(r, []pgtype.UUID{updated.ID})
-	groupedAtt := h.groupAttachments(r, []pgtype.UUID{updated.ID})
 	cid := uuidToString(updated.ID)
-	resp := commentToResponse(updated, grouped[cid], groupedAtt[cid])
+	resp := h.commentResponseWithExtras(r, updated)
 
 	// Suppress the target event on a re-resolve no-op so consumers do not
 	// re-process an unchanged thread (notifications, log spam). Cleared siblings
 	// still get their own events above — those rows did change.
 	if !wasResolved {
 		slog.Info("comment resolved", append(logger.RequestAttrs(r), "comment_id", cid)...)
-		h.publish(protocol.EventCommentResolved, workspaceID, actorType, actorID, map[string]any{"comment": resp})
+		broadcastResp := resp
+		if updated.ProgramRunID.Valid || updated.AuthorType == "program" {
+			broadcastResp.Content = ""
+			broadcastResp.ProgramResult = nil
+		}
+		h.publish(protocol.EventCommentResolved, workspaceID, actorType, actorID, map[string]any{"comment": broadcastResp})
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

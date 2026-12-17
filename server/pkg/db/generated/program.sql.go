@@ -11,6 +11,41 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const cancelProgramRunsForDeletedIssue = `-- name: CancelProgramRunsForDeletedIssue :execrows
+UPDATE program_run
+SET state = CASE WHEN state IN ('queued', 'claimed') AND start_consumed_at IS NULL THEN 'cancelled' ELSE state END,
+    cancel_requested_at = CASE WHEN state IN ('queued', 'claimed', 'running') THEN COALESCE(cancel_requested_at, now()) ELSE cancel_requested_at END,
+    cancelled_by_actor_type = CASE WHEN state IN ('queued', 'claimed', 'running') THEN COALESCE(cancelled_by_actor_type, $3) ELSE cancelled_by_actor_type END,
+    cancelled_by_actor_id = CASE WHEN state IN ('queued', 'claimed', 'running') THEN COALESCE(cancelled_by_actor_id, $4) ELSE cancelled_by_actor_id END,
+    finished_at = CASE WHEN state IN ('queued', 'claimed') AND start_consumed_at IS NULL THEN now() ELSE finished_at END,
+    result_exitcode = CASE WHEN state IN ('queued', 'claimed') AND start_consumed_at IS NULL THEN NULL ELSE result_exitcode END,
+    result_reason = CASE WHEN state IN ('queued', 'claimed') AND start_consumed_at IS NULL THEN 'issue_deleted' ELSE result_reason END,
+    result_published_at = COALESCE(result_published_at, now()),
+    updated_at = now()
+WHERE workspace_id = $1
+  AND issue_id = $2
+`
+
+type CancelProgramRunsForDeletedIssueParams struct {
+	WorkspaceID          pgtype.UUID `json:"workspace_id"`
+	IssueID              pgtype.UUID `json:"issue_id"`
+	CancelledByActorType pgtype.Text `json:"cancelled_by_actor_type"`
+	CancelledByActorID   pgtype.UUID `json:"cancelled_by_actor_id"`
+}
+
+func (q *Queries) CancelProgramRunsForDeletedIssue(ctx context.Context, arg CancelProgramRunsForDeletedIssueParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelProgramRunsForDeletedIssue,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.CancelledByActorType,
+		arg.CancelledByActorID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const cancelQueuedOrUnstartedProgramRun = `-- name: CancelQueuedOrUnstartedProgramRun :one
 UPDATE program_run
 SET state = 'cancelled',
@@ -25,7 +60,7 @@ WHERE workspace_id = $1
   AND id = $2
   AND state IN ('queued', 'claimed')
   AND start_consumed_at IS NULL
-RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 `
 
 type CancelQueuedOrUnstartedProgramRunParams struct {
@@ -85,6 +120,9 @@ func (q *Queries) CancelQueuedOrUnstartedProgramRun(ctx context.Context, arg Can
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 	)
 	return i, err
 }
@@ -119,6 +157,45 @@ func (q *Queries) CancelQueuedRunsForDisabledProgram(ctx context.Context, arg Ca
 	return result.RowsAffected(), nil
 }
 
+const cancelSupersededProgramAssignmentRuns = `-- name: CancelSupersededProgramAssignmentRuns :execrows
+UPDATE program_run
+SET state = 'cancelled',
+    cancel_requested_at = COALESCE(cancel_requested_at, now()),
+    cancelled_by_actor_type = $4,
+    cancelled_by_actor_id = $5,
+    finished_at = now(),
+    result_exitcode = NULL,
+    result_reason = 'assignment_superseded',
+    updated_at = now()
+WHERE workspace_id = $1
+  AND issue_id = $2
+  AND assignment_generation = $3
+  AND state IN ('queued', 'claimed')
+  AND start_consumed_at IS NULL
+`
+
+type CancelSupersededProgramAssignmentRunsParams struct {
+	WorkspaceID          pgtype.UUID `json:"workspace_id"`
+	IssueID              pgtype.UUID `json:"issue_id"`
+	AssignmentGeneration pgtype.UUID `json:"assignment_generation"`
+	CancelledByActorType pgtype.Text `json:"cancelled_by_actor_type"`
+	CancelledByActorID   pgtype.UUID `json:"cancelled_by_actor_id"`
+}
+
+func (q *Queries) CancelSupersededProgramAssignmentRuns(ctx context.Context, arg CancelSupersededProgramAssignmentRunsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelSupersededProgramAssignmentRuns,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.AssignmentGeneration,
+		arg.CancelledByActorType,
+		arg.CancelledByActorID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const claimProgramRun = `-- name: ClaimProgramRun :one
 UPDATE program_run
 SET state = 'claimed',
@@ -134,7 +211,7 @@ WHERE workspace_id = $1
       state = 'queued'
       OR (state = 'claimed' AND start_consumed_at IS NULL AND lease_expires_at IS NOT NULL AND lease_expires_at <= now())
   )
-RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 `
 
 type ClaimProgramRunParams struct {
@@ -198,6 +275,9 @@ func (q *Queries) ClaimProgramRun(ctx context.Context, arg ClaimProgramRunParams
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 	)
 	return i, err
 }
@@ -278,17 +358,17 @@ const createProgramRun = `-- name: CreateProgramRun :one
 INSERT INTO program_run (
     id, workspace_id, program_id, program_version, source_sha256,
     project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id,
-    source_kind, source_id, event_id, issue_id, target_fingerprint,
+    source_kind, source_id, event_id, issue_id, assignment_generation, target_fingerprint,
     initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids,
     state
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
-    $11, $12, $13, $14, $15,
-    $16, $17, $18, $19,
+    $11, $12, $13, $14, $15, $16,
+    $17, $18, $19, $20,
     'queued'
 )
-RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 `
 
 type CreateProgramRunParams struct {
@@ -306,6 +386,7 @@ type CreateProgramRunParams struct {
 	SourceID               string        `json:"source_id"`
 	EventID                string        `json:"event_id"`
 	IssueID                pgtype.UUID   `json:"issue_id"`
+	AssignmentGeneration   pgtype.UUID   `json:"assignment_generation"`
 	TargetFingerprint      []byte        `json:"target_fingerprint"`
 	InitiatorActorType     string        `json:"initiator_actor_type"`
 	InitiatorActorID       pgtype.UUID   `json:"initiator_actor_id"`
@@ -329,6 +410,7 @@ func (q *Queries) CreateProgramRun(ctx context.Context, arg CreateProgramRunPara
 		arg.SourceID,
 		arg.EventID,
 		arg.IssueID,
+		arg.AssignmentGeneration,
 		arg.TargetFingerprint,
 		arg.InitiatorActorType,
 		arg.InitiatorActorID,
@@ -378,6 +460,9 @@ func (q *Queries) CreateProgramRun(ctx context.Context, arg CreateProgramRunPara
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 	)
 	return i, err
 }
@@ -699,7 +784,7 @@ func (q *Queries) GetProgramInWorkspaceForUpdate(ctx context.Context, arg GetPro
 }
 
 const getProgramRunByOriginEvent = `-- name: GetProgramRunByOriginEvent :one
-SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 FROM program_run
 WHERE workspace_id = $1
   AND source_kind = $2
@@ -764,12 +849,15 @@ func (q *Queries) GetProgramRunByOriginEvent(ctx context.Context, arg GetProgram
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 	)
 	return i, err
 }
 
 const getProgramRunInWorkspace = `-- name: GetProgramRunInWorkspace :one
-SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 FROM program_run
 WHERE workspace_id = $1 AND id = $2
 `
@@ -824,13 +912,16 @@ func (q *Queries) GetProgramRunInWorkspace(ctx context.Context, arg GetProgramRu
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 	)
 	return i, err
 }
 
 const getProgramRunInWorkspaceForUpdate = `-- name: GetProgramRunInWorkspaceForUpdate :one
 SELECT
-    r.id, r.workspace_id, r.program_id, r.program_version, r.source_sha256, r.project_id, r.project_resource_id, r.resource_fingerprint, r.daemon_id, r.daemon_owner_id, r.source_kind, r.source_id, r.event_id, r.issue_id, r.target_fingerprint, r.initiator_actor_type, r.initiator_actor_id, r.initiator_user_id, r.initiating_principal_ids, r.state, r.claim_id, r.claim_request_id, r.lease_token_hash, r.lease_claimed_at, r.lease_expires_at, r.start_consumed_at, r.execution_deadline_at, r.cancel_requested_at, r.cancelled_by_actor_type, r.cancelled_by_actor_id, r.started_at, r.finished_at, r.result_stdout, r.result_stderr, r.result_exitcode, r.result_stdout_truncated, r.result_stderr_truncated, r.result_reason, r.result_digest, r.created_at, r.updated_at,
+    r.id, r.workspace_id, r.program_id, r.program_version, r.source_sha256, r.project_id, r.project_resource_id, r.resource_fingerprint, r.daemon_id, r.daemon_owner_id, r.source_kind, r.source_id, r.event_id, r.issue_id, r.target_fingerprint, r.initiator_actor_type, r.initiator_actor_id, r.initiator_user_id, r.initiating_principal_ids, r.state, r.claim_id, r.claim_request_id, r.lease_token_hash, r.lease_claimed_at, r.lease_expires_at, r.start_consumed_at, r.execution_deadline_at, r.cancel_requested_at, r.cancelled_by_actor_type, r.cancelled_by_actor_id, r.started_at, r.finished_at, r.result_stdout, r.result_stderr, r.result_exitcode, r.result_stdout_truncated, r.result_stderr_truncated, r.result_reason, r.result_digest, r.created_at, r.updated_at, r.result_comment_id, r.result_published_at, r.assignment_generation,
     (r.state IN ('claimed', 'running') AND r.lease_expires_at IS NOT NULL AND r.lease_expires_at <= now())::boolean AS lease_expired,
     (r.state = 'running' AND r.execution_deadline_at IS NOT NULL AND r.execution_deadline_at <= now())::boolean AS execution_expired
 FROM program_run r
@@ -885,6 +976,9 @@ type GetProgramRunInWorkspaceForUpdateRow struct {
 	ResultDigest           pgtype.Text        `json:"result_digest"`
 	CreatedAt              pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
+	ResultCommentID        pgtype.UUID        `json:"result_comment_id"`
+	ResultPublishedAt      pgtype.Timestamptz `json:"result_published_at"`
+	AssignmentGeneration   pgtype.UUID        `json:"assignment_generation"`
 	LeaseExpired           bool               `json:"lease_expired"`
 	ExecutionExpired       bool               `json:"execution_expired"`
 }
@@ -934,9 +1028,37 @@ func (q *Queries) GetProgramRunInWorkspaceForUpdate(ctx context.Context, arg Get
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 		&i.LeaseExpired,
 		&i.ExecutionExpired,
 	)
+	return i, err
+}
+
+const getProgramRunIssueScope = `-- name: GetProgramRunIssueScope :one
+SELECT id, issue_id
+FROM program_run
+WHERE workspace_id = $1 AND id = $2
+`
+
+type GetProgramRunIssueScopeParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ID          pgtype.UUID `json:"id"`
+}
+
+type GetProgramRunIssueScopeRow struct {
+	ID      pgtype.UUID `json:"id"`
+	IssueID pgtype.UUID `json:"issue_id"`
+}
+
+// Unlocked read of the immutable issue_id so daemon boundaries can acquire the
+// Issue row lock before locking program_run (matching Issue mutation lock order).
+func (q *Queries) GetProgramRunIssueScope(ctx context.Context, arg GetProgramRunIssueScopeParams) (GetProgramRunIssueScopeRow, error) {
+	row := q.db.QueryRow(ctx, getProgramRunIssueScope, arg.WorkspaceID, arg.ID)
+	var i GetProgramRunIssueScopeRow
+	err := row.Scan(&i.ID, &i.IssueID)
 	return i, err
 }
 
@@ -1009,8 +1131,125 @@ func (q *Queries) InsertProgramClaimRequest(ctx context.Context, arg InsertProgr
 	return i, err
 }
 
+const insertProgramRunOrNothing = `-- name: InsertProgramRunOrNothing :one
+INSERT INTO program_run (
+    id, workspace_id, program_id, program_version, source_sha256,
+    project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id,
+    source_kind, source_id, event_id, issue_id, assignment_generation, target_fingerprint,
+    initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids,
+    state
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9, $10,
+    $11, $12, $13, $14, $15, $16,
+    $17, $18, $19, $20,
+    'queued'
+)
+ON CONFLICT (workspace_id, source_kind, source_id, event_id) DO NOTHING
+RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
+`
+
+type InsertProgramRunOrNothingParams struct {
+	ID                     pgtype.UUID   `json:"id"`
+	WorkspaceID            pgtype.UUID   `json:"workspace_id"`
+	ProgramID              pgtype.UUID   `json:"program_id"`
+	ProgramVersion         int64         `json:"program_version"`
+	SourceSha256           string        `json:"source_sha256"`
+	ProjectID              pgtype.UUID   `json:"project_id"`
+	ProjectResourceID      pgtype.UUID   `json:"project_resource_id"`
+	ResourceFingerprint    string        `json:"resource_fingerprint"`
+	DaemonID               string        `json:"daemon_id"`
+	DaemonOwnerID          pgtype.UUID   `json:"daemon_owner_id"`
+	SourceKind             string        `json:"source_kind"`
+	SourceID               string        `json:"source_id"`
+	EventID                string        `json:"event_id"`
+	IssueID                pgtype.UUID   `json:"issue_id"`
+	AssignmentGeneration   pgtype.UUID   `json:"assignment_generation"`
+	TargetFingerprint      []byte        `json:"target_fingerprint"`
+	InitiatorActorType     string        `json:"initiator_actor_type"`
+	InitiatorActorID       pgtype.UUID   `json:"initiator_actor_id"`
+	InitiatorUserID        pgtype.UUID   `json:"initiator_user_id"`
+	InitiatingPrincipalIds []pgtype.UUID `json:"initiating_principal_ids"`
+}
+
+// Conflict-safe variant for admissions running inside an enclosing Issue or
+// comment transaction: a concurrent duplicate on the origin event returns no
+// rows instead of aborting the surrounding PostgreSQL transaction.
+func (q *Queries) InsertProgramRunOrNothing(ctx context.Context, arg InsertProgramRunOrNothingParams) (ProgramRun, error) {
+	row := q.db.QueryRow(ctx, insertProgramRunOrNothing,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.ProgramID,
+		arg.ProgramVersion,
+		arg.SourceSha256,
+		arg.ProjectID,
+		arg.ProjectResourceID,
+		arg.ResourceFingerprint,
+		arg.DaemonID,
+		arg.DaemonOwnerID,
+		arg.SourceKind,
+		arg.SourceID,
+		arg.EventID,
+		arg.IssueID,
+		arg.AssignmentGeneration,
+		arg.TargetFingerprint,
+		arg.InitiatorActorType,
+		arg.InitiatorActorID,
+		arg.InitiatorUserID,
+		arg.InitiatingPrincipalIds,
+	)
+	var i ProgramRun
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProgramID,
+		&i.ProgramVersion,
+		&i.SourceSha256,
+		&i.ProjectID,
+		&i.ProjectResourceID,
+		&i.ResourceFingerprint,
+		&i.DaemonID,
+		&i.DaemonOwnerID,
+		&i.SourceKind,
+		&i.SourceID,
+		&i.EventID,
+		&i.IssueID,
+		&i.TargetFingerprint,
+		&i.InitiatorActorType,
+		&i.InitiatorActorID,
+		&i.InitiatorUserID,
+		&i.InitiatingPrincipalIds,
+		&i.State,
+		&i.ClaimID,
+		&i.ClaimRequestID,
+		&i.LeaseTokenHash,
+		&i.LeaseClaimedAt,
+		&i.LeaseExpiresAt,
+		&i.StartConsumedAt,
+		&i.ExecutionDeadlineAt,
+		&i.CancelRequestedAt,
+		&i.CancelledByActorType,
+		&i.CancelledByActorID,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.ResultStdout,
+		&i.ResultStderr,
+		&i.ResultExitcode,
+		&i.ResultStdoutTruncated,
+		&i.ResultStderrTruncated,
+		&i.ResultReason,
+		&i.ResultDigest,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
+	)
+	return i, err
+}
+
 const listClaimableProgramRunKeysAfter = `-- name: ListClaimableProgramRunKeysAfter :many
-SELECT id, created_at
+SELECT id, created_at, issue_id
 FROM program_run
 WHERE workspace_id = $1
   AND daemon_id = $2
@@ -1042,6 +1281,7 @@ type ListClaimableProgramRunKeysAfterParams struct {
 type ListClaimableProgramRunKeysAfterRow struct {
 	ID        pgtype.UUID        `json:"id"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	IssueID   pgtype.UUID        `json:"issue_id"`
 }
 
 func (q *Queries) ListClaimableProgramRunKeysAfter(ctx context.Context, arg ListClaimableProgramRunKeysAfterParams) ([]ListClaimableProgramRunKeysAfterRow, error) {
@@ -1061,7 +1301,7 @@ func (q *Queries) ListClaimableProgramRunKeysAfter(ctx context.Context, arg List
 	items := []ListClaimableProgramRunKeysAfterRow{}
 	for rows.Next() {
 		var i ListClaimableProgramRunKeysAfterRow
-		if err := rows.Scan(&i.ID, &i.CreatedAt); err != nil {
+		if err := rows.Scan(&i.ID, &i.CreatedAt, &i.IssueID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1073,7 +1313,7 @@ func (q *Queries) ListClaimableProgramRunKeysAfter(ctx context.Context, arg List
 }
 
 const listClaimableProgramRunKeysFirstPage = `-- name: ListClaimableProgramRunKeysFirstPage :many
-SELECT id, created_at
+SELECT id, created_at, issue_id
 FROM program_run
 WHERE workspace_id = $1
   AND daemon_id = $2
@@ -1102,6 +1342,7 @@ type ListClaimableProgramRunKeysFirstPageParams struct {
 type ListClaimableProgramRunKeysFirstPageRow struct {
 	ID        pgtype.UUID        `json:"id"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	IssueID   pgtype.UUID        `json:"issue_id"`
 }
 
 func (q *Queries) ListClaimableProgramRunKeysFirstPage(ctx context.Context, arg ListClaimableProgramRunKeysFirstPageParams) ([]ListClaimableProgramRunKeysFirstPageRow, error) {
@@ -1119,7 +1360,83 @@ func (q *Queries) ListClaimableProgramRunKeysFirstPage(ctx context.Context, arg 
 	items := []ListClaimableProgramRunKeysFirstPageRow{}
 	for rows.Next() {
 		var i ListClaimableProgramRunKeysFirstPageRow
-		if err := rows.Scan(&i.ID, &i.CreatedAt); err != nil {
+		if err := rows.Scan(&i.ID, &i.CreatedAt, &i.IssueID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingProgramRunResults = `-- name: ListPendingProgramRunResults :many
+SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
+FROM program_run
+WHERE issue_id IS NOT NULL
+  AND result_comment_id IS NULL
+  AND result_published_at IS NULL
+  AND state IN ('succeeded', 'failed', 'cancelled', 'expired')
+ORDER BY updated_at ASC, id ASC
+LIMIT $1
+`
+
+func (q *Queries) ListPendingProgramRunResults(ctx context.Context, limit int32) ([]ProgramRun, error) {
+	rows, err := q.db.Query(ctx, listPendingProgramRunResults, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProgramRun{}
+	for rows.Next() {
+		var i ProgramRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ProgramID,
+			&i.ProgramVersion,
+			&i.SourceSha256,
+			&i.ProjectID,
+			&i.ProjectResourceID,
+			&i.ResourceFingerprint,
+			&i.DaemonID,
+			&i.DaemonOwnerID,
+			&i.SourceKind,
+			&i.SourceID,
+			&i.EventID,
+			&i.IssueID,
+			&i.TargetFingerprint,
+			&i.InitiatorActorType,
+			&i.InitiatorActorID,
+			&i.InitiatorUserID,
+			&i.InitiatingPrincipalIds,
+			&i.State,
+			&i.ClaimID,
+			&i.ClaimRequestID,
+			&i.LeaseTokenHash,
+			&i.LeaseClaimedAt,
+			&i.LeaseExpiresAt,
+			&i.StartConsumedAt,
+			&i.ExecutionDeadlineAt,
+			&i.CancelRequestedAt,
+			&i.CancelledByActorType,
+			&i.CancelledByActorID,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.ResultStdout,
+			&i.ResultStderr,
+			&i.ResultExitcode,
+			&i.ResultStdoutTruncated,
+			&i.ResultStderrTruncated,
+			&i.ResultReason,
+			&i.ResultDigest,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ResultCommentID,
+			&i.ResultPublishedAt,
+			&i.AssignmentGeneration,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1188,8 +1505,172 @@ func (q *Queries) ListProgramRunResourceScanPage(ctx context.Context, arg ListPr
 	return items, nil
 }
 
+const listProgramRunsByIDsInWorkspace = `-- name: ListProgramRunsByIDsInWorkspace :many
+SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
+FROM program_run
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+`
+
+type ListProgramRunsByIDsInWorkspaceParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Column2     []pgtype.UUID `json:"column_2"`
+}
+
+func (q *Queries) ListProgramRunsByIDsInWorkspace(ctx context.Context, arg ListProgramRunsByIDsInWorkspaceParams) ([]ProgramRun, error) {
+	rows, err := q.db.Query(ctx, listProgramRunsByIDsInWorkspace, arg.WorkspaceID, arg.Column2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProgramRun{}
+	for rows.Next() {
+		var i ProgramRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ProgramID,
+			&i.ProgramVersion,
+			&i.SourceSha256,
+			&i.ProjectID,
+			&i.ProjectResourceID,
+			&i.ResourceFingerprint,
+			&i.DaemonID,
+			&i.DaemonOwnerID,
+			&i.SourceKind,
+			&i.SourceID,
+			&i.EventID,
+			&i.IssueID,
+			&i.TargetFingerprint,
+			&i.InitiatorActorType,
+			&i.InitiatorActorID,
+			&i.InitiatorUserID,
+			&i.InitiatingPrincipalIds,
+			&i.State,
+			&i.ClaimID,
+			&i.ClaimRequestID,
+			&i.LeaseTokenHash,
+			&i.LeaseClaimedAt,
+			&i.LeaseExpiresAt,
+			&i.StartConsumedAt,
+			&i.ExecutionDeadlineAt,
+			&i.CancelRequestedAt,
+			&i.CancelledByActorType,
+			&i.CancelledByActorID,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.ResultStdout,
+			&i.ResultStderr,
+			&i.ResultExitcode,
+			&i.ResultStdoutTruncated,
+			&i.ResultStderrTruncated,
+			&i.ResultReason,
+			&i.ResultDigest,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ResultCommentID,
+			&i.ResultPublishedAt,
+			&i.AssignmentGeneration,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProgramRunsByOriginPrefix = `-- name: ListProgramRunsByOriginPrefix :many
+SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
+FROM program_run
+WHERE workspace_id = $1
+  AND source_kind = $2
+  AND source_id = $3
+  AND event_id LIKE $4 || '%'
+ORDER BY created_at ASC, id ASC
+`
+
+type ListProgramRunsByOriginPrefixParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	SourceKind  string      `json:"source_kind"`
+	SourceID    string      `json:"source_id"`
+	Column4     pgtype.Text `json:"column_4"`
+}
+
+func (q *Queries) ListProgramRunsByOriginPrefix(ctx context.Context, arg ListProgramRunsByOriginPrefixParams) ([]ProgramRun, error) {
+	rows, err := q.db.Query(ctx, listProgramRunsByOriginPrefix,
+		arg.WorkspaceID,
+		arg.SourceKind,
+		arg.SourceID,
+		arg.Column4,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProgramRun{}
+	for rows.Next() {
+		var i ProgramRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ProgramID,
+			&i.ProgramVersion,
+			&i.SourceSha256,
+			&i.ProjectID,
+			&i.ProjectResourceID,
+			&i.ResourceFingerprint,
+			&i.DaemonID,
+			&i.DaemonOwnerID,
+			&i.SourceKind,
+			&i.SourceID,
+			&i.EventID,
+			&i.IssueID,
+			&i.TargetFingerprint,
+			&i.InitiatorActorType,
+			&i.InitiatorActorID,
+			&i.InitiatorUserID,
+			&i.InitiatingPrincipalIds,
+			&i.State,
+			&i.ClaimID,
+			&i.ClaimRequestID,
+			&i.LeaseTokenHash,
+			&i.LeaseClaimedAt,
+			&i.LeaseExpiresAt,
+			&i.StartConsumedAt,
+			&i.ExecutionDeadlineAt,
+			&i.CancelRequestedAt,
+			&i.CancelledByActorType,
+			&i.CancelledByActorID,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.ResultStdout,
+			&i.ResultStderr,
+			&i.ResultExitcode,
+			&i.ResultStdoutTruncated,
+			&i.ResultStderrTruncated,
+			&i.ResultReason,
+			&i.ResultDigest,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ResultCommentID,
+			&i.ResultPublishedAt,
+			&i.AssignmentGeneration,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProgramRunsByProgram = `-- name: ListProgramRunsByProgram :many
-SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 FROM program_run
 WHERE workspace_id = $1 AND program_id = $2
 ORDER BY created_at DESC, id DESC
@@ -1257,6 +1738,55 @@ func (q *Queries) ListProgramRunsByProgram(ctx context.Context, arg ListProgramR
 			&i.ResultStderrTruncated,
 			&i.ResultReason,
 			&i.ResultDigest,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ResultCommentID,
+			&i.ResultPublishedAt,
+			&i.AssignmentGeneration,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProgramsByIDsInWorkspace = `-- name: ListProgramsByIDsInWorkspace :many
+SELECT id, workspace_id, name, normalized_name, description, current_version, revision, created_by, updated_by, disabled_at, disabled_by, created_at, updated_at
+FROM program
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[])
+`
+
+type ListProgramsByIDsInWorkspaceParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Column2     []pgtype.UUID `json:"column_2"`
+}
+
+func (q *Queries) ListProgramsByIDsInWorkspace(ctx context.Context, arg ListProgramsByIDsInWorkspaceParams) ([]Program, error) {
+	rows, err := q.db.Query(ctx, listProgramsByIDsInWorkspace, arg.WorkspaceID, arg.Column2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Program{}
+	for rows.Next() {
+		var i Program
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.NormalizedName,
+			&i.Description,
+			&i.CurrentVersion,
+			&i.Revision,
+			&i.CreatedBy,
+			&i.UpdatedBy,
+			&i.DisabledAt,
+			&i.DisabledBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -1330,7 +1860,7 @@ func (q *Queries) ListProgramsInWorkspace(ctx context.Context, arg ListProgramsI
 }
 
 const lockClaimableProgramRunForUpdateSkipLocked = `-- name: LockClaimableProgramRunForUpdateSkipLocked :one
-SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 FROM program_run
 WHERE workspace_id = $1
   AND id = $2
@@ -1393,6 +1923,78 @@ func (q *Queries) LockClaimableProgramRunForUpdateSkipLocked(ctx context.Context
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
+	)
+	return i, err
+}
+
+const lockPendingProgramRunResult = `-- name: LockPendingProgramRunResult :one
+SELECT id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
+FROM program_run
+WHERE workspace_id = $1
+  AND id = $2
+  AND issue_id IS NOT NULL
+  AND result_comment_id IS NULL
+  AND result_published_at IS NULL
+  AND state IN ('succeeded', 'failed', 'cancelled', 'expired')
+FOR UPDATE SKIP LOCKED
+`
+
+type LockPendingProgramRunResultParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ID          pgtype.UUID `json:"id"`
+}
+
+func (q *Queries) LockPendingProgramRunResult(ctx context.Context, arg LockPendingProgramRunResultParams) (ProgramRun, error) {
+	row := q.db.QueryRow(ctx, lockPendingProgramRunResult, arg.WorkspaceID, arg.ID)
+	var i ProgramRun
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProgramID,
+		&i.ProgramVersion,
+		&i.SourceSha256,
+		&i.ProjectID,
+		&i.ProjectResourceID,
+		&i.ResourceFingerprint,
+		&i.DaemonID,
+		&i.DaemonOwnerID,
+		&i.SourceKind,
+		&i.SourceID,
+		&i.EventID,
+		&i.IssueID,
+		&i.TargetFingerprint,
+		&i.InitiatorActorType,
+		&i.InitiatorActorID,
+		&i.InitiatorUserID,
+		&i.InitiatingPrincipalIds,
+		&i.State,
+		&i.ClaimID,
+		&i.ClaimRequestID,
+		&i.LeaseTokenHash,
+		&i.LeaseClaimedAt,
+		&i.LeaseExpiresAt,
+		&i.StartConsumedAt,
+		&i.ExecutionDeadlineAt,
+		&i.CancelRequestedAt,
+		&i.CancelledByActorType,
+		&i.CancelledByActorID,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.ResultStdout,
+		&i.ResultStderr,
+		&i.ResultExitcode,
+		&i.ResultStdoutTruncated,
+		&i.ResultStderrTruncated,
+		&i.ResultReason,
+		&i.ResultDigest,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 	)
 	return i, err
 }
@@ -1411,6 +2013,144 @@ func (q *Queries) LockProgramClaimRequest(ctx context.Context, arg LockProgramCl
 	return err
 }
 
+const markProgramRunResultPublished = `-- name: MarkProgramRunResultPublished :one
+UPDATE program_run
+SET result_comment_id = $3,
+    result_published_at = now(),
+    updated_at = now()
+WHERE workspace_id = $1
+  AND id = $2
+  AND result_comment_id IS NULL
+  AND result_published_at IS NULL
+RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
+`
+
+type MarkProgramRunResultPublishedParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	ID              pgtype.UUID `json:"id"`
+	ResultCommentID pgtype.UUID `json:"result_comment_id"`
+}
+
+func (q *Queries) MarkProgramRunResultPublished(ctx context.Context, arg MarkProgramRunResultPublishedParams) (ProgramRun, error) {
+	row := q.db.QueryRow(ctx, markProgramRunResultPublished, arg.WorkspaceID, arg.ID, arg.ResultCommentID)
+	var i ProgramRun
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProgramID,
+		&i.ProgramVersion,
+		&i.SourceSha256,
+		&i.ProjectID,
+		&i.ProjectResourceID,
+		&i.ResourceFingerprint,
+		&i.DaemonID,
+		&i.DaemonOwnerID,
+		&i.SourceKind,
+		&i.SourceID,
+		&i.EventID,
+		&i.IssueID,
+		&i.TargetFingerprint,
+		&i.InitiatorActorType,
+		&i.InitiatorActorID,
+		&i.InitiatorUserID,
+		&i.InitiatingPrincipalIds,
+		&i.State,
+		&i.ClaimID,
+		&i.ClaimRequestID,
+		&i.LeaseTokenHash,
+		&i.LeaseClaimedAt,
+		&i.LeaseExpiresAt,
+		&i.StartConsumedAt,
+		&i.ExecutionDeadlineAt,
+		&i.CancelRequestedAt,
+		&i.CancelledByActorType,
+		&i.CancelledByActorID,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.ResultStdout,
+		&i.ResultStderr,
+		&i.ResultExitcode,
+		&i.ResultStdoutTruncated,
+		&i.ResultStderrTruncated,
+		&i.ResultReason,
+		&i.ResultDigest,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
+	)
+	return i, err
+}
+
+const markProgramRunResultSkipped = `-- name: MarkProgramRunResultSkipped :one
+UPDATE program_run
+SET result_published_at = now(),
+    updated_at = now()
+WHERE workspace_id = $1
+  AND id = $2
+  AND result_comment_id IS NULL
+  AND result_published_at IS NULL
+RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
+`
+
+type MarkProgramRunResultSkippedParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ID          pgtype.UUID `json:"id"`
+}
+
+func (q *Queries) MarkProgramRunResultSkipped(ctx context.Context, arg MarkProgramRunResultSkippedParams) (ProgramRun, error) {
+	row := q.db.QueryRow(ctx, markProgramRunResultSkipped, arg.WorkspaceID, arg.ID)
+	var i ProgramRun
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ProgramID,
+		&i.ProgramVersion,
+		&i.SourceSha256,
+		&i.ProjectID,
+		&i.ProjectResourceID,
+		&i.ResourceFingerprint,
+		&i.DaemonID,
+		&i.DaemonOwnerID,
+		&i.SourceKind,
+		&i.SourceID,
+		&i.EventID,
+		&i.IssueID,
+		&i.TargetFingerprint,
+		&i.InitiatorActorType,
+		&i.InitiatorActorID,
+		&i.InitiatorUserID,
+		&i.InitiatingPrincipalIds,
+		&i.State,
+		&i.ClaimID,
+		&i.ClaimRequestID,
+		&i.LeaseTokenHash,
+		&i.LeaseClaimedAt,
+		&i.LeaseExpiresAt,
+		&i.StartConsumedAt,
+		&i.ExecutionDeadlineAt,
+		&i.CancelRequestedAt,
+		&i.CancelledByActorType,
+		&i.CancelledByActorID,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.ResultStdout,
+		&i.ResultStderr,
+		&i.ResultExitcode,
+		&i.ResultStdoutTruncated,
+		&i.ResultStderrTruncated,
+		&i.ResultReason,
+		&i.ResultDigest,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
+	)
+	return i, err
+}
+
 const refreshUnstartedProgramRunClaimLease = `-- name: RefreshUnstartedProgramRunClaimLease :one
 UPDATE program_run
 SET lease_token_hash = $4,
@@ -1424,7 +2164,7 @@ WHERE workspace_id = $1
   AND cancel_requested_at IS NULL
   AND lease_expires_at IS NOT NULL
   AND lease_expires_at > now()
-RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 `
 
 type RefreshUnstartedProgramRunClaimLeaseParams struct {
@@ -1486,6 +2226,9 @@ func (q *Queries) RefreshUnstartedProgramRunClaimLease(ctx context.Context, arg 
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 	)
 	return i, err
 }
@@ -1506,7 +2249,7 @@ WHERE workspace_id = $1
   AND lease_expires_at IS NOT NULL
   AND lease_expires_at > now()
   AND (execution_deadline_at IS NULL OR execution_deadline_at > now())
-RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 `
 
 type RenewProgramRunLeaseParams struct {
@@ -1570,6 +2313,9 @@ func (q *Queries) RenewProgramRunLease(ctx context.Context, arg RenewProgramRunL
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 	)
 	return i, err
 }
@@ -1583,7 +2329,7 @@ SET cancel_requested_at = COALESCE(cancel_requested_at, now()),
 WHERE workspace_id = $1
   AND id = $2
   AND state = 'running'
-RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 `
 
 type RequestCancelRunningProgramRunParams struct {
@@ -1643,6 +2389,9 @@ func (q *Queries) RequestCancelRunningProgramRun(ctx context.Context, arg Reques
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 	)
 	return i, err
 }
@@ -1666,6 +2415,40 @@ type RequestCancelRunningRunsForDisabledProgramParams struct {
 
 func (q *Queries) RequestCancelRunningRunsForDisabledProgram(ctx context.Context, arg RequestCancelRunningRunsForDisabledProgramParams) (int64, error) {
 	result, err := q.db.Exec(ctx, requestCancelRunningRunsForDisabledProgram, arg.WorkspaceID, arg.ProgramID, arg.CancelledByActorID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const requestCancelSupersededProgramAssignmentRuns = `-- name: RequestCancelSupersededProgramAssignmentRuns :execrows
+UPDATE program_run
+SET cancel_requested_at = COALESCE(cancel_requested_at, now()),
+    cancelled_by_actor_type = $4,
+    cancelled_by_actor_id = $5,
+    updated_at = now()
+WHERE workspace_id = $1
+  AND issue_id = $2
+  AND assignment_generation = $3
+  AND state = 'running'
+`
+
+type RequestCancelSupersededProgramAssignmentRunsParams struct {
+	WorkspaceID          pgtype.UUID `json:"workspace_id"`
+	IssueID              pgtype.UUID `json:"issue_id"`
+	AssignmentGeneration pgtype.UUID `json:"assignment_generation"`
+	CancelledByActorType pgtype.Text `json:"cancelled_by_actor_type"`
+	CancelledByActorID   pgtype.UUID `json:"cancelled_by_actor_id"`
+}
+
+func (q *Queries) RequestCancelSupersededProgramAssignmentRuns(ctx context.Context, arg RequestCancelSupersededProgramAssignmentRunsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, requestCancelSupersededProgramAssignmentRuns,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.AssignmentGeneration,
+		arg.CancelledByActorType,
+		arg.CancelledByActorID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -1710,7 +2493,7 @@ SET state = $3,
 WHERE workspace_id = $1
   AND id = $2
   AND state IN ('queued', 'claimed', 'running')
-RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 `
 
 type SettleProgramRunTerminalParams struct {
@@ -1782,6 +2565,9 @@ func (q *Queries) SettleProgramRunTerminal(ctx context.Context, arg SettleProgra
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 	)
 	return i, err
 }
@@ -1804,7 +2590,7 @@ WHERE workspace_id = $1
   AND cancel_requested_at IS NULL
   AND lease_expires_at IS NOT NULL
   AND lease_expires_at > now()
-RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at
+RETURNING id, workspace_id, program_id, program_version, source_sha256, project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id, source_kind, source_id, event_id, issue_id, target_fingerprint, initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids, state, claim_id, claim_request_id, lease_token_hash, lease_claimed_at, lease_expires_at, start_consumed_at, execution_deadline_at, cancel_requested_at, cancelled_by_actor_type, cancelled_by_actor_id, started_at, finished_at, result_stdout, result_stderr, result_exitcode, result_stdout_truncated, result_stderr_truncated, result_reason, result_digest, created_at, updated_at, result_comment_id, result_published_at, assignment_generation
 `
 
 type StartProgramRunParams struct {
@@ -1870,6 +2656,9 @@ func (q *Queries) StartProgramRun(ctx context.Context, arg StartProgramRunParams
 		&i.ResultDigest,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ResultCommentID,
+		&i.ResultPublishedAt,
+		&i.AssignmentGeneration,
 	)
 	return i, err
 }

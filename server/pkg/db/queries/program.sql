@@ -157,17 +157,56 @@ WHERE workspace_id = $1 AND daemon_id = $2;
 INSERT INTO program_run (
     id, workspace_id, program_id, program_version, source_sha256,
     project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id,
-    source_kind, source_id, event_id, issue_id, target_fingerprint,
+    source_kind, source_id, event_id, issue_id, assignment_generation, target_fingerprint,
     initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids,
     state
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9, $10,
-    $11, $12, $13, $14, $15,
-    $16, $17, $18, $19,
+    $11, $12, $13, $14, $15, $16,
+    $17, $18, $19, $20,
     'queued'
 )
 RETURNING *;
+
+-- name: InsertProgramRunOrNothing :one
+-- Conflict-safe variant for admissions running inside an enclosing Issue or
+-- comment transaction: a concurrent duplicate on the origin event returns no
+-- rows instead of aborting the surrounding PostgreSQL transaction.
+INSERT INTO program_run (
+    id, workspace_id, program_id, program_version, source_sha256,
+    project_id, project_resource_id, resource_fingerprint, daemon_id, daemon_owner_id,
+    source_kind, source_id, event_id, issue_id, assignment_generation, target_fingerprint,
+    initiator_actor_type, initiator_actor_id, initiator_user_id, initiating_principal_ids,
+    state
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9, $10,
+    $11, $12, $13, $14, $15, $16,
+    $17, $18, $19, $20,
+    'queued'
+)
+ON CONFLICT (workspace_id, source_kind, source_id, event_id) DO NOTHING
+RETURNING *;
+
+-- name: GetProgramRunIssueScope :one
+-- Unlocked read of the immutable issue_id so daemon boundaries can acquire the
+-- Issue row lock before locking program_run (matching Issue mutation lock order).
+SELECT id, issue_id
+FROM program_run
+WHERE workspace_id = $1 AND id = $2;
+
+-- name: ListProgramRunsByIDsInWorkspace :many
+SELECT *
+FROM program_run
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[]);
+
+-- name: ListProgramsByIDsInWorkspace :many
+SELECT *
+FROM program
+WHERE workspace_id = $1
+  AND id = ANY($2::uuid[]);
 
 -- name: GetProgramRunByOriginEvent :one
 SELECT *
@@ -176,6 +215,15 @@ WHERE workspace_id = $1
   AND source_kind = $2
   AND source_id = $3
   AND event_id = $4;
+
+-- name: ListProgramRunsByOriginPrefix :many
+SELECT *
+FROM program_run
+WHERE workspace_id = $1
+  AND source_kind = $2
+  AND source_id = $3
+  AND event_id LIKE $4 || '%'
+ORDER BY created_at ASC, id ASC;
 
 -- name: GetProgramRunInWorkspace :one
 SELECT *
@@ -218,7 +266,7 @@ INSERT INTO program_claim_request (
 RETURNING *;
 
 -- name: ListClaimableProgramRunKeysFirstPage :many
-SELECT id, created_at
+SELECT id, created_at, issue_id
 FROM program_run
 WHERE workspace_id = $1
   AND daemon_id = $2
@@ -236,7 +284,7 @@ ORDER BY created_at ASC, id ASC
 LIMIT 32;
 
 -- name: ListClaimableProgramRunKeysAfter :many
-SELECT id, created_at
+SELECT id, created_at, issue_id
 FROM program_run
 WHERE workspace_id = $1
   AND daemon_id = $2
@@ -442,3 +490,86 @@ WHERE workspace_id = $1
   AND daemon_id = $2
   AND owner_id IS NOT NULL
   AND owner_id <> $3;
+
+-- name: LockPendingProgramRunResult :one
+SELECT *
+FROM program_run
+WHERE workspace_id = $1
+  AND id = $2
+  AND issue_id IS NOT NULL
+  AND result_comment_id IS NULL
+  AND result_published_at IS NULL
+  AND state IN ('succeeded', 'failed', 'cancelled', 'expired')
+FOR UPDATE SKIP LOCKED;
+
+-- name: ListPendingProgramRunResults :many
+SELECT *
+FROM program_run
+WHERE issue_id IS NOT NULL
+  AND result_comment_id IS NULL
+  AND result_published_at IS NULL
+  AND state IN ('succeeded', 'failed', 'cancelled', 'expired')
+ORDER BY updated_at ASC, id ASC
+LIMIT $1;
+
+-- name: MarkProgramRunResultPublished :one
+UPDATE program_run
+SET result_comment_id = $3,
+    result_published_at = now(),
+    updated_at = now()
+WHERE workspace_id = $1
+  AND id = $2
+  AND result_comment_id IS NULL
+  AND result_published_at IS NULL
+RETURNING *;
+
+-- name: MarkProgramRunResultSkipped :one
+UPDATE program_run
+SET result_published_at = now(),
+    updated_at = now()
+WHERE workspace_id = $1
+  AND id = $2
+  AND result_comment_id IS NULL
+  AND result_published_at IS NULL
+RETURNING *;
+
+-- name: CancelSupersededProgramAssignmentRuns :execrows
+UPDATE program_run
+SET state = 'cancelled',
+    cancel_requested_at = COALESCE(cancel_requested_at, now()),
+    cancelled_by_actor_type = $4,
+    cancelled_by_actor_id = $5,
+    finished_at = now(),
+    result_exitcode = NULL,
+    result_reason = 'assignment_superseded',
+    updated_at = now()
+WHERE workspace_id = $1
+  AND issue_id = $2
+  AND assignment_generation = $3
+  AND state IN ('queued', 'claimed')
+  AND start_consumed_at IS NULL;
+
+-- name: RequestCancelSupersededProgramAssignmentRuns :execrows
+UPDATE program_run
+SET cancel_requested_at = COALESCE(cancel_requested_at, now()),
+    cancelled_by_actor_type = $4,
+    cancelled_by_actor_id = $5,
+    updated_at = now()
+WHERE workspace_id = $1
+  AND issue_id = $2
+  AND assignment_generation = $3
+  AND state = 'running';
+
+-- name: CancelProgramRunsForDeletedIssue :execrows
+UPDATE program_run
+SET state = CASE WHEN state IN ('queued', 'claimed') AND start_consumed_at IS NULL THEN 'cancelled' ELSE state END,
+    cancel_requested_at = CASE WHEN state IN ('queued', 'claimed', 'running') THEN COALESCE(cancel_requested_at, now()) ELSE cancel_requested_at END,
+    cancelled_by_actor_type = CASE WHEN state IN ('queued', 'claimed', 'running') THEN COALESCE(cancelled_by_actor_type, $3) ELSE cancelled_by_actor_type END,
+    cancelled_by_actor_id = CASE WHEN state IN ('queued', 'claimed', 'running') THEN COALESCE(cancelled_by_actor_id, $4) ELSE cancelled_by_actor_id END,
+    finished_at = CASE WHEN state IN ('queued', 'claimed') AND start_consumed_at IS NULL THEN now() ELSE finished_at END,
+    result_exitcode = CASE WHEN state IN ('queued', 'claimed') AND start_consumed_at IS NULL THEN NULL ELSE result_exitcode END,
+    result_reason = CASE WHEN state IN ('queued', 'claimed') AND start_consumed_at IS NULL THEN 'issue_deleted' ELSE result_reason END,
+    result_published_at = COALESCE(result_published_at, now()),
+    updated_at = now()
+WHERE workspace_id = $1
+  AND issue_id = $2;

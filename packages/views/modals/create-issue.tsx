@@ -1095,7 +1095,7 @@ export function ManualCreatePanel({
             {/* Pre-trigger preview — a passive caption above the toolbar; reveals
                 when an agent assignee will pick the issue up. */}
             {assigneeId ? (
-              <CreateRunHint assigneeType={assigneeType} assigneeId={assigneeId} status={status} />
+              <CreateRunHint assigneeType={assigneeType} assigneeId={assigneeId} status={status} projectId={projectId} />
             ) : (
               <WorkflowHandoffHint projectId={projectId} status={status} />
             )}

@@ -13,6 +13,7 @@ import type {
   WorkflowHandoffPreview,
   IssueWorkflow,
   IssueWorkflowDryRunResponse,
+  IssueWorkflowHandler,
   IssueWorkflowHandlerType,
   ListIssueWorkflowsResponse,
   AgentBuilderRuntimeSwitch,
@@ -706,14 +707,21 @@ export const EMPTY_LIST_ISSUE_STATUSES_RESPONSE: ListIssueStatusesResponse = {
 // unknown one degrades to "none": a newer server may add a handler this build
 // cannot render, and the step's status must still show.
 const IssueWorkflowHandlerSchema = z.object({
-  type: z.string().transform((value): IssueWorkflowHandlerType =>
-    ISSUE_WORKFLOW_HANDLER_TYPES.has(value) ? (value as IssueWorkflowHandlerType) : "none",
-  ),
+  type: z.string(),
   id: z.string().optional(),
-}).loose();
+}).loose().transform((raw): IssueWorkflowHandler => {
+  const known = ISSUE_WORKFLOW_HANDLER_TYPES.has(raw.type);
+  return {
+    type: (known ? raw.type : "none") as IssueWorkflowHandlerType,
+    ...(raw.id ? { id: raw.id } : {}),
+    // Kept so a client can tell a degraded step from a step that keeps its
+    // assignee, and never save the degraded value back.
+    ...(known ? {} : { unknown_type: raw.type }),
+  };
+});
 
 const ISSUE_WORKFLOW_HANDLER_TYPES = new Set<string>([
-  "none", "agent", "squad", "member", "project_lead", "creator",
+  "none", "agent", "squad", "member", "project_lead", "creator", "program",
 ]);
 
 const IssueWorkflowStepSchema = z.object({
@@ -789,7 +797,7 @@ export const IssueWorkflowBriefPreviewSchema = z.object({
   brief: z.string().default(""),
 }).loose();
 
-const HANDOFF_HANDLER_TYPES = new Set(["agent", "squad", "member"]);
+const HANDOFF_HANDLER_TYPES = new Set(["agent", "squad", "member", "program"]);
 
 export const WorkflowHandoffPreviewSchema = z.object({
   handoff: z.boolean().default(false),
@@ -797,7 +805,9 @@ export const WorkflowHandoffPreviewSchema = z.object({
   from_status: z.string().default(""),
   to_status: z.string().default(""),
   handler_type: z.string().optional().transform((value): WorkflowHandoffPreview["handler_type"] =>
-    value && HANDOFF_HANDLER_TYPES.has(value) ? (value as "agent" | "squad" | "member") : null,
+    value && HANDOFF_HANDLER_TYPES.has(value)
+      ? (value as "agent" | "squad" | "member" | "program")
+      : null,
   ),
   handler_id: z.string().nullable().optional().transform((value) => value || null),
   previous_assignee_type: z.string().nullable().default(null),
@@ -1278,6 +1288,140 @@ const CommentSupplementReceiptsSchema = z.array(z.unknown()).optional().catch(un
     return parsed.success ? [parsed.data] : [];
   }));
 
+export const ProgramSummarySchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default(""),
+  name: z.string().default(""),
+  description: z.string().default(""),
+  kind: z.string().default("bash"),
+  current_version: z.number().int().nonnegative().catch(0).default(0),
+  revision: z.number().int().nonnegative().catch(0).default(0),
+  disabled_at: z.string().nullable().catch(null).default(null),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+}).loose();
+
+export const ListProgramsResponseSchema = z.object({
+  programs: z.array(z.unknown()).catch([]).default([]).transform((items) =>
+    items.flatMap((item) => {
+      const parsed = ProgramSummarySchema.safeParse(item);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  ),
+  total: z.number().catch(0).default(0),
+}).loose();
+
+export const EMPTY_LIST_PROGRAMS_RESPONSE: import("../types").ListProgramsResponse = {
+  programs: [],
+  total: 0,
+};
+
+export const ProgramDetailSchema = ProgramSummarySchema.extend({
+  source_sha256: z.string().default(""),
+  source_bytes: z.number().int().nonnegative().catch(0).default(0),
+  script: z.string().nullable().optional().catch(undefined),
+}).loose();
+
+export const EMPTY_PROGRAM_DETAIL: import("../types").ProgramDetail = {
+  id: "",
+  workspace_id: "",
+  name: "",
+  description: "",
+  kind: "bash",
+  current_version: 0,
+  revision: 0,
+  disabled_at: null,
+  created_at: "",
+  updated_at: "",
+  source_sha256: "",
+  source_bytes: 0,
+};
+
+export const ProgramRunSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string().default(""),
+  program_id: z.string().default(""),
+  program_version: z.number().int().nonnegative().catch(0).default(0),
+  source_sha256: z.string().default(""),
+  project_id: z.string().default(""),
+  project_resource_id: z.string().default(""),
+  daemon_id: z.string().default(""),
+  source_kind: z.string().default("manual"),
+  source_id: z.string().default(""),
+  event_id: z.string().default(""),
+  issue_id: z.string().nullable().optional().catch(undefined),
+  initiator_actor_type: z.string().default(""),
+  initiator_actor_id: z.string().default(""),
+  state: z.string().default("queued"),
+  reason: z.string().optional().catch(undefined),
+  stdout_truncated: z.boolean().catch(false).default(false),
+  stderr_truncated: z.boolean().catch(false).default(false),
+  result: z
+    .object({
+      stdout: z.string().catch("").default(""),
+      stderr: z.string().catch("").default(""),
+      exitcode: z.number().int().nullable().catch(null).default(null),
+    })
+    .loose()
+    .catch({ stdout: "", stderr: "", exitcode: null })
+    .default({ stdout: "", stderr: "", exitcode: null }),
+  cancel_requested_at: z.string().nullable().optional().catch(undefined),
+  started_at: z.string().nullable().optional().catch(undefined),
+  finished_at: z.string().nullable().optional().catch(undefined),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+}).loose();
+
+export const EMPTY_PROGRAM_RUN: import("../types").ProgramRun = {
+  id: "",
+  workspace_id: "",
+  program_id: "",
+  program_version: 0,
+  source_sha256: "",
+  project_id: "",
+  project_resource_id: "",
+  daemon_id: "",
+  source_kind: "manual",
+  source_id: "",
+  event_id: "",
+  initiator_actor_type: "",
+  initiator_actor_id: "",
+  state: "queued",
+  stdout_truncated: false,
+  stderr_truncated: false,
+  result: { stdout: "", stderr: "", exitcode: null },
+  created_at: "",
+  updated_at: "",
+};
+
+export const ListProgramRunsResponseSchema = z.object({
+  runs: z.array(z.unknown()).catch([]).default([]).transform((items) =>
+    items.flatMap((item) => {
+      const parsed = ProgramRunSchema.safeParse(item);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  ),
+  total: z.number().catch(0).default(0),
+}).loose();
+
+export const EMPTY_LIST_PROGRAM_RUNS_RESPONSE: import("../types").ListProgramRunsResponse = {
+  runs: [],
+  total: 0,
+};
+
+export const ProgramResultMetadataSchema = z.object({
+  program_id: z.string().default(""),
+  program_name: z.string().default(""),
+  program_disabled: z.boolean().optional().catch(undefined),
+  run_id: z.string().default(""),
+  state: z.string().default("failed"),
+  exitcode: z.number().int().nullable().catch(null).default(null),
+  stdout_truncated: z.boolean().optional().catch(undefined),
+  stderr_truncated: z.boolean().optional().catch(undefined),
+  reason: z.string().optional().catch(undefined),
+  summary: z.boolean().optional().catch(undefined),
+}).loose();
+
 const TimelineEntrySchema = z.object({
   type: z.string(),
   id: z.string(),
@@ -1303,6 +1447,10 @@ const TimelineEntrySchema = z.object({
   supplement_status: z.enum(["pending", "delivering", "delivered", "failed"]).optional().catch(undefined),
   supplement_failure_reason: z.string().optional().catch(undefined),
   supplement_delivered_at: z.string().optional().catch(undefined),
+  program_id: z.string().optional().catch(undefined),
+  run_id: z.string().optional().catch(undefined),
+  program_run_id: z.string().optional().catch(undefined),
+  program_result: ProgramResultMetadataSchema.optional().catch(undefined),
   // Tombstone marker (#8296). Lenient: a malformed value reads as a live
   // comment instead of failing the whole timeline.
   deleted_at: z.string().nullable().optional().catch(undefined),
@@ -1533,6 +1681,10 @@ export const CommentSchema = z.object({
   issue_id: z.string(),
   author_type: z.string(),
   author_id: z.string(),
+  program_id: z.string().optional().catch(undefined),
+  run_id: z.string().optional().catch(undefined),
+  program_run_id: z.string().optional().catch(undefined),
+  program_result: ProgramResultMetadataSchema.optional().catch(undefined),
   content: z.string(),
   type: z.string(),
   parent_id: z.string().nullable(),
@@ -1584,18 +1736,36 @@ const CommentTriggerPreviewAgentSchema = z.object({
   reason: z.string().default(""),
 }).loose();
 
-// Per-target outcome of an explicit @agent / @squad mention (MUL-4525 §2).
+const CommentTriggerPreviewProgramSchema = z.object({
+  id: z.string(),
+  name: z.string().default(""),
+  source: z.string().default("mention_program"),
+  reason: z.string().default(""),
+}).loose();
+
+// Per-target outcome of an explicit @agent / @squad / @program mention (MUL-4525 §2).
 // target_id is required to correlate with the client's rendered mention; a
 // malformed entry (missing id) is dropped rather than failing the whole payload.
 export const CommentTriggerOutcomeSchema = z.object({
   target_type: z.string().default(""),
   target_id: z.string(),
+  program_run_id: z.string().optional().catch(undefined),
   status: z.string().default(""),
   reason_code: z.string().default(""),
 }).loose();
 
 export const CommentTriggerPreviewSchema = z.object({
   agents: z.array(CommentTriggerPreviewAgentSchema).default([]),
+  programs: z
+    .array(z.unknown())
+    .catch([])
+    .default([])
+    .transform((items) =>
+      items.flatMap((item) => {
+        const parsed = CommentTriggerPreviewProgramSchema.safeParse(item);
+        return parsed.success ? [parsed.data] : [];
+      }),
+    ),
   // Drop malformed blocked entries INDIVIDUALLY (MUL-4525): a single bad item
   // must not discard the whole set of valid blocked mentions. A non-array
   // degrades to []; each valid entry is kept, each malformed one dropped.
@@ -1612,13 +1782,49 @@ export const CommentTriggerPreviewSchema = z.object({
 }).loose();
 
 const IssueTriggerPreviewItemSchema = z.object({
+  // Required: an item without it cannot be correlated with an issue, so the
+  // whole verdict falls back rather than rendering an unidentifiable row.
   issue_id: z.string(),
   agent_id: z.string().default(""),
+  target_type: z.string().optional().catch(undefined),
+  program_id: z.string().optional().catch(undefined),
+  program_name: z.string().optional().catch(undefined),
+  blocked: z.boolean().optional().catch(undefined),
+  reason: z.string().optional().catch(undefined),
   source: z.string().default(""),
+}).loose();
+
+const IssueTriggerPreviewProgramItemSchema = z.object({
+  issue_id: z.string().default(""),
+  program_id: z.string().default(""),
+  name: z.string().default(""),
+  source: z.string().default(""),
+}).loose();
+
+const IssueTriggerPreviewBlockedItemSchema = z.object({
+  issue_id: z.string().default(""),
+  target_type: z.string().default(""),
+  target_id: z.string().default(""),
+  status: z.string().default(""),
+  reason_code: z.string().default(""),
 }).loose();
 
 export const IssueTriggerPreviewSchema = z.object({
   triggers: z.array(IssueTriggerPreviewItemSchema).default([]),
+  // Additive: an older server omits both, and a malformed item is dropped
+  // individually rather than discarding the whole verdict.
+  programs: z.array(z.unknown()).catch([]).default([]).transform((items) =>
+    items.flatMap((item) => {
+      const parsed = IssueTriggerPreviewProgramItemSchema.safeParse(item);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  ),
+  blocked: z.array(z.unknown()).catch([]).default([]).transform((items) =>
+    items.flatMap((item) => {
+      const parsed = IssueTriggerPreviewBlockedItemSchema.safeParse(item);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  ),
   total_count: z.number().default(0),
 }).loose();
 
@@ -1818,6 +2024,8 @@ export const IssueSchema = z.object({
   source_context: IssueSourceContextSchema.optional().catch(undefined),
   // Detail-only lightweight origin metadata for autopilot-created issues.
   autopilot_origin: IssueAutopilotOriginSchema.optional().catch(undefined),
+  // Additive Program Run ID returned on issue create/update when assigned to a Program.
+  program_run_id: z.string().optional().catch(undefined),
 }).loose();
 
 export const ListIssuesResponseSchema = z.object({
@@ -5198,7 +5406,7 @@ export const EMPTY_JOIN_SHARE_LINK_RESPONSE: {
 
 export const WakeupConditionSchema = z.union([
   z.object({ type: z.literal("issue_field"), field: z.literal("status"), value: z.string() }),
-  z.object({ type: z.literal("issue_field"), field: z.literal("assignee"), assignee_type: z.enum(["member", "agent", "squad"]), assignee_id: z.string() }),
+  z.object({ type: z.literal("issue_field"), field: z.literal("assignee"), assignee_type: z.enum(["member", "agent", "squad", "program"]), assignee_id: z.string() }),
   z.object({ type: z.literal("issue_field"), field: z.literal("label"), label_id: z.string() }),
   z.object({ type: z.literal("issue_field"), field: z.literal("property"), property_id: z.string(), value: z.unknown() }),
   z.object({ type: z.literal("children_done"), stage: z.number().int().nullish() }),

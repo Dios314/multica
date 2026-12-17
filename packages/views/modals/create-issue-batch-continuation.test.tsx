@@ -127,7 +127,7 @@ vi.mock("@multica/core/issues/queries", () => ({
 }));
 
 vi.mock("../issues/hooks/use-issue-trigger-preview", () => ({
-  useIssueTriggerPreview: () => ({ triggers: [], totalCount: 0, isLoading: false }),
+  useIssueTriggerPreview: () => ({ triggers: [], programs: [], blocked: [], totalCount: 0, isLoading: false }),
 }));
 
 vi.mock("@multica/core/workspace/hooks", () => ({

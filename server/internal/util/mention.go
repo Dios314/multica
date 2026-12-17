@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/google/uuid"
+
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
@@ -18,7 +20,7 @@ import (
 
 // Mention represents a parsed @mention from markdown content.
 type Mention struct {
-	Type string // "member", "agent", "squad", "issue", or "all"
+	Type string // "member", "agent", "squad", "program", "issue", or "all"
 	ID   string // user_id, agent_id, issue_id, or "all"
 }
 
@@ -27,7 +29,7 @@ type Mention struct {
 // Uses .+? (non-greedy) instead of [^\]]* so labels containing square brackets
 // (e.g. "David[TF]") are matched correctly — the ](mention:// anchor is specific
 // enough to prevent over-matching.
-var MentionRe = regexp.MustCompile(`\[@?(.+?)\]\(mention://(member|agent|squad|issue|all)/([0-9a-fA-F-]+|all)\)`)
+var MentionRe = regexp.MustCompile(`\[@?(.+?)\]\(mention://(member|agent|squad|program|issue|all)/([0-9a-fA-F-]+|all)\)`)
 
 var canonicalMentionRe = regexp.MustCompile("^" + MentionRe.String() + "$")
 
@@ -121,7 +123,15 @@ func parseMentionLink(link *ast.Link, span text.Segment, source []byte) (Mention
 		return Mention{}, false
 	}
 	mention := Mention{Type: string(raw[m[4]:m[5]]), ID: string(raw[m[6]:m[7]])}
-	if string(link.Destination) != "mention://"+mention.Type+"/"+mention.ID {
+	rawID := mention.ID
+	if mention.Type == "program" {
+		parsed, err := uuid.Parse(rawID)
+		if err != nil {
+			return Mention{}, false
+		}
+		mention.ID = parsed.String()
+	}
+	if string(link.Destination) != "mention://"+mention.Type+"/"+rawID {
 		return Mention{}, false
 	}
 

@@ -436,7 +436,7 @@ func (s *Service) recordToolCall(
 		TargetID:        meta.TargetID,
 		IssueID:         parseOptionalUUID(meta.IssueID),
 		IssueIdentifier: meta.IssueIdentifier,
-		Summary:         meta.Summary,
+		Summary:         summarizeText(redactSensitiveText(meta.Summary), maxSummaryRunes),
 		IdempotencyKey:  meta.IdempotencyKey,
 	}
 

@@ -32,7 +32,7 @@ export type IssueStatus = BuiltInIssueStatus | (string & {});
 
 export type IssuePriority = "urgent" | "high" | "medium" | "low" | "none";
 
-export type IssueAssigneeType = "member" | "agent" | "squad";
+export type IssueAssigneeType = "member" | "agent" | "squad" | "program";
 
 export interface IssueReaction {
   id: string;
@@ -272,4 +272,6 @@ export interface Issue {
   source_context?: IssueSourceContext;
   /** Present only on issue detail responses for issues created by an autopilot. */
   autopilot_origin?: IssueAutopilotOrigin;
+  /** Present on create/update responses when an effective Program assignment admitted a Run. */
+  program_run_id?: string;
 }

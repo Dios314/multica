@@ -90,7 +90,9 @@ var workflowHandoffSetCmd = &cobra.Command{
 the step is kept, except for routing below.
 
 --handler accepts none, project_lead, creator, or a member, agent, or squad
-name or UUID.
+name or UUID. A saved Program is selected only by its typed selector,
+program:<uuid>; a name never resolves to one. A Program step stores no
+instructions and no instruction-based routing.
 
 --route-by-instructions leaves where the issue goes next to the handler's
 reading of --instructions, which may reference a status as {{status:<key>}}.
@@ -157,7 +159,7 @@ func init() {
 
 	workflowDeleteCmd.Flags().String("output", "table", "Output format: table or json")
 
-	workflowHandoffSetCmd.Flags().String("handler", "", "none, project_lead, creator, or a member/agent/squad name or UUID")
+	workflowHandoffSetCmd.Flags().String("handler", "", "none, project_lead, creator, a member/agent/squad name or UUID, or program:<uuid>")
 	workflowHandoffSetCmd.Flags().String("instructions", "", "Instructions the handler's run gets")
 	workflowHandoffSetCmd.Flags().String("instructions-file", "", "Read instructions from a file")
 	workflowHandoffSetCmd.Flags().String("next", "", "Status the handler moves the issue to when done (empty to clear)")
@@ -368,6 +370,12 @@ func printMappingRequired(plan map[string]any) {
 	cli.PrintTable(os.Stdout, headers, rows)
 }
 
+// handoffAssigneeKinds are the handler types a workflow step may be handed to
+// by name or bare UUID. A Program is deliberately absent: only the typed
+// program:<uuid> selector resolves one, so a name that collides with a Program
+// can never silently rebind a step.
+var handoffAssigneeKinds = assigneeKinds{member: true, agent: true, squad: true}
+
 // resolveHandoffHandler maps the --handler value to a handler payload.
 func resolveHandoffHandler(ctx context.Context, client *cli.APIClient, value string) (map[string]any, error) {
 	v := strings.TrimSpace(value)
@@ -377,12 +385,22 @@ func resolveHandoffHandler(ctx context.Context, client *cli.APIClient, value str
 	case "project_lead", "creator":
 		return map[string]any{"type": strings.ToLower(v)}, nil
 	}
+	if programID, explicit, err := parseExplicitProgramSelector(v); explicit {
+		if err != nil {
+			return nil, err
+		}
+		typ, id, err := resolveProgramAssigneeByID(ctx, client, programID)
+		if err != nil {
+			return nil, fmt.Errorf("resolve handler: %w", err)
+		}
+		return map[string]any{"type": typ, "id": id}, nil
+	}
 	var typ, id string
 	var err error
 	if uuidRegexp.MatchString(v) {
-		typ, id, err = resolveAssigneeByID(ctx, client, v, issueAssigneeKinds)
+		typ, id, err = resolveAssigneeByID(ctx, client, v, handoffAssigneeKinds)
 	} else {
-		typ, id, err = resolveAssignee(ctx, client, v, issueAssigneeKinds)
+		typ, id, err = resolveAssignee(ctx, client, v, handoffAssigneeKinds)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve handler: %w", err)

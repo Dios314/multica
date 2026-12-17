@@ -1,8 +1,8 @@
 "use client";
 
 import { useMemo, useState, type ReactElement } from "react";
-import { ChevronDown, TriangleAlert, Users } from "@multica/ui/icons";
-import type { CommentTriggerPreviewAgent, CommentTriggerOutcome } from "@multica/core/types";
+import { ChevronDown, Terminal, TriangleAlert, Users } from "@multica/ui/icons";
+import type { CommentTriggerPreviewAgent, CommentTriggerPreviewProgram, CommentTriggerOutcome } from "@multica/core/types";
 import type { AgentRunState, RecipientAction } from "@multica/core/issues/run-steering";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { mentionLabelsByTarget } from "@multica/core/issues/comment-trigger-outcomes";
@@ -45,6 +45,10 @@ const MAX_STACK_HEADS = 4;
 
 interface CommentTriggerChipsProps {
   recipients: RecipientEntry[];
+  // Explicit @program mentions that WILL each start one run if posted as-is.
+  // Programs cannot be steered or skipped from the composer, so these render
+  // as plain outcome chips with no action menu.
+  programs?: CommentTriggerPreviewProgram[];
   // Explicit @agent / @squad mentions that will NOT trigger if posted as-is
   // (MUL-4525 §2). Each renders as a named warning chip so the user sees WHICH
   // target won't run and why, not a silent no-op after sending.
@@ -143,6 +147,7 @@ function chipToneClass(action: RecipientAction): string {
 
 export function CommentTriggerChips({
   recipients,
+  programs = [],
   blocked = [],
   hasAllMembersMention = false,
   draftContent = "",
@@ -155,7 +160,7 @@ export function CommentTriggerChips({
 
   // Loading and errors render nothing: the preview is an enhancement, and
   // any interim chrome here reads as composer noise.
-  if (recipients.length === 0 && blocked.length === 0 && !hasAllMembersMention) return null;
+  if (recipients.length === 0 && programs.length === 0 && blocked.length === 0 && !hasAllMembersMention) return null;
 
   const allowed =
     recipients.length === 1 ? (
@@ -164,7 +169,7 @@ export function CommentTriggerChips({
       <MultiRecipientChip recipients={recipients} onActionChange={onActionChange} t={t} />
     ) : null;
 
-  if (blocked.length === 0 && !hasAllMembersMention) return allowed;
+  if (programs.length === 0 && blocked.length === 0 && !hasAllMembersMention) return allowed;
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -175,6 +180,9 @@ export function CommentTriggerChips({
         </span>
       )}
       {allowed}
+      {programs.map((program) => (
+        <ProgramTriggerChip key={program.id} program={program} t={t} />
+      ))}
       {blocked.map((outcome) => (
         <BlockedTriggerChip
           key={`${outcome.target_type}:${outcome.target_id}`}
@@ -184,6 +192,32 @@ export function CommentTriggerChips({
         />
       ))}
     </div>
+  );
+}
+
+// One accepted @program mention. A Program runs once per mention and cannot be
+// steered, folded into a running turn or skipped from the composer, so this is
+// an outcome chip rather than a menu.
+function ProgramTriggerChip({
+  program,
+  t,
+}: {
+  program: CommentTriggerPreviewProgram;
+  t: IssuesT;
+}) {
+  const label = t(($) => $.comment.trigger_will_start);
+  return (
+    <span
+      className="inline-flex h-6 min-w-0 max-w-full animate-in fade-in items-center gap-1.5 rounded-md px-1.5 text-micro font-medium text-muted-foreground"
+      aria-label={t(($) => $.comment.trigger_chip_aria, { name: program.name, state: label })}
+    >
+      <Terminal aria-hidden className="size-3 shrink-0" />
+      <span className="inline-flex min-w-0 items-center gap-1">
+        <span className="truncate text-foreground">{program.name}</span>
+        <span aria-hidden className="shrink-0">·</span>
+        <span className="shrink-0">{label}</span>
+      </span>
+    </span>
   );
 }
 

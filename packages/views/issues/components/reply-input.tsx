@@ -150,7 +150,7 @@ function ReplyInput({
   const stopRunsBeforeSend = useStopRunsBeforeSend(issueId);
   // A pending annotation note previews recipients while the reply itself is
   // still empty, so the chip row can render under the one-line placeholder.
-  const showsTriggerChips = recipients.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention;
+  const showsTriggerChips = recipients.length > 0 || triggerPreview.programs.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention;
 
   // Readonly-first: static shell until intent; an unsent draft mounts the
   // real editor immediately (see CommentInput). This is also what keeps the
@@ -344,7 +344,7 @@ function ReplyInput({
     {annotationComposer?.render({
       submit, submitting, uploading: gate.uploading, targetMissing, restart: routing.restartTaskIds.length > 0,
       draftContent: content, annotations,
-      recipients: <CommentTriggerChips recipients={recipients} blocked={triggerPreview.blocked}
+      recipients: <CommentTriggerChips recipients={recipients} programs={triggerPreview.programs} blocked={triggerPreview.blocked}
         hasAllMembersMention={triggerPreview.hasAllMembersMention} draftContent={composedContent} onActionChange={setAction} />,
     })}
     <div className="group/editor flex items-start gap-2.5">
@@ -395,6 +395,7 @@ function ReplyInput({
             debounceMs={100}
             currentIssueId={issueId}
             attachments={pendingAttachments}
+            mentionIncludePrograms
             enableSlashCommands
             slashCommandMode="command"
             quickActionMenu={quickActionMenu}
@@ -437,6 +438,7 @@ function ReplyInput({
           hasRecipients={showsTriggerChips}
           recipients={<CommentTriggerChips
             recipients={recipients}
+            programs={triggerPreview.programs}
             blocked={triggerPreview.blocked}
             hasAllMembersMention={triggerPreview.hasAllMembersMention}
             draftContent={composedContent}

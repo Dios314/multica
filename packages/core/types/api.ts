@@ -171,21 +171,48 @@ export interface MoveIssueRequest
 export interface IssueTriggerPreviewParams {
   issueIds?: string[];
   isCreate?: boolean;
+  projectId?: string | null;
   assigneeType?: IssueAssigneeType | null;
   assigneeId?: string | null;
   status?: IssueStatus;
 }
 
 /** One issue that WILL start a run under the prospective write. `agent_id` is
- *  the runnable agent (squad leader for squads). */
+ *  the runnable agent (squad leader for squads); for Programs `target_type` is
+ *  "program" with `program_id` and `program_name`. */
 export interface IssueTriggerPreviewItem {
   issue_id: string;
   agent_id: string;
+  target_type?: string;
+  program_id?: string;
+  program_name?: string;
+  blocked?: boolean;
+  reason?: string;
   source: string;
+}
+
+/** One issue that WILL start a Program Run under the prospective write. */
+export interface IssueTriggerPreviewProgramItem {
+  issue_id: string;
+  program_id: string;
+  name: string;
+  source: string;
+}
+
+/** A prospective Program assignment that would be refused. Carries a stable
+ *  reason code and no private target details. */
+export interface IssueTriggerPreviewBlockedItem {
+  issue_id: string;
+  target_type: string;
+  target_id: string;
+  status: string;
+  reason_code: string;
 }
 
 export interface IssueTriggerPreview {
   triggers: IssueTriggerPreviewItem[];
+  programs?: IssueTriggerPreviewProgramItem[];
+  blocked?: IssueTriggerPreviewBlockedItem[];
   total_count: number;
 }
 

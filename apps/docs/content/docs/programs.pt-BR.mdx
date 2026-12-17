@@ -1,0 +1,52 @@
+---
+title: Programas
+description: Gerencie os programas Bash salvos do workspace e leia as execuções que eles produziram.
+---
+
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+Um programa é um script Bash salvo que o workspace pode executar várias vezes. Ele não recebe argumentos, não usa modelo e roda apenas em um diretório autorizado pelo dono do seu daemon.
+
+## Gerenciar programas
+
+Abra **Configurações → Programas** no app web ou desktop.
+
+<Steps>
+<Step>
+
+Busque por nome e inclua programas desativados quando precisar. Cada linha mostra o ID estável do programa, a versão atual e se ele está desativado.
+
+</Step>
+<Step>
+
+Abra um programa para ver metadados, versão atual, resumo e histórico de execuções. Um gerente vê o script salvo como texto somente leitura; um membro sem acesso ao código vê os metadados sem o script.
+
+</Step>
+<Step>
+
+Crie um programa com nome e script, ou edite nome, descrição e script. Cada script salvo vira uma nova versão imutável; o programa mantém seu ID.
+
+</Step>
+<Step>
+
+Desative um programa para impedir novas execuções. O trabalho na fila não inicia, o trabalho em andamento é protegido e os resultados anteriores continuam legíveis.
+
+</Step>
+</Steps>
+
+Nada é escrito de forma otimista: um programa, uma versão e uma execução só existem depois que o servidor confirma, e uma edição desatualizada é recusada com a mensagem do servidor.
+
+## Ler execuções
+
+O histórico de um programa lista o ID, o estado, a versão fixada, a origem e os horários de cada execução. Abrir uma execução mostra `stdout`, `stderr` e o código de saída como texto literal, com a truncagem indicada. Uma execução encerrada sem saída normal não tem código de saída. Uma execução na fila ou em andamento pode ser cancelada na mesma tela.
+
+Execuções e resultados que você não tem permissão para ler não aparecem.
+
+## O mesmo programa em todo lugar
+
+Um programa criado ou alterado pela API, pela CLI (`multica program`) ou pelas ferramentas MCP públicas é o mesmo programa gerenciado aqui. ID, versão, revisão, estado e resultado são idênticos em todas as superfícies.
+
+## Guias relacionados
+
+- [Workflows](/workflows) — entregue uma etapa de workflow a um programa salvo.
+- [CLI](/cli) — gerencie programas pela linha de comando.

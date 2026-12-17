@@ -155,7 +155,9 @@ multica issue comment add MUL-123 --content-file note.md --steer <task-id>
 multica issue comment add MUL-123 --content-file note.md --steer-active
 ```
 
-コメント本文の単独の `@名前` は通常のテキストです。CLI は名前を解決したり、コメントを変更したり、コマンドを失敗させたりせず、stderr に警告を表示します。エージェント、メンバー、スクワッドをメンションするには、`[@名前](mention://agent/<id>)` のように、対象の種類と ID を含む正規のリンクを使ってください。コード、リンク、メールアドレス、パッケージ名やパスはこの診断の対象外です。
+コメント本文の単独の `@名前` は通常のテキストです。CLI は名前を解決したり、コメントを変更したり、コマンドを失敗させたりせず、stderr に警告を表示します。エージェント、メンバー、スクワッド、または Program をメンションするには、`[@名前](mention://agent/<id>)` や `[@名前](mention://program/<id>)` のように、対象の種類と ID を含む正規のリンクを使ってください。コード、リンク、メールアドレス、パッケージ名やパスはこの診断の対象外です。
+
+CLI から再利用可能な Bash Program を割り当てる場合は、あいまいな名前一致による誤選択を防ぐため、明示的な `program:<uuid>`（または `multica program list --output json` で取得した `--assignee-id` / `--to-id <uuid>`）を指定してください。`--no-start` を付けると実行を開始せずに割り当てだけを保存します。Issue に紐づく Program 実行が完了すると、`stdout`・`stderr`・`exitcode` の 3 キー JSON 本文と個別の `program_id`・`run_id` を持つ読み取り専用の結果コメントが投稿されます。
 
 別のエージェントから委任されたタスクで `issue comment add` を実行すると、`no_agent_route: true` が返ることがあります。CLI はメンションやスクワッドのルールでどのエージェントも起動しなかったことを標準エラー出力にも表示します。引き継ぎが必要な場合のみ、メンションのリンクと既存のウェイクアップ設定を確認してください。人からの依頼への直接の返信や、自分で設定したウェイクアップによる実行にはこの通知は出ません。旧バージョンのサーバーはこのフィールドを返しません。
 
@@ -506,6 +508,8 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 
 ### Core
 
+`workflow handoff set` では、`--handler` は保存済みの[プログラム](/programs)向けに型付きセレクター `program:<uuid>` も受け付けます。名前からプログラムが解決されることはありません。プログラムのステップは説明も説明ベースの振り分けも保存しないため 함께渡すと拒否されます。
+
 | コマンド | サブコマンド | 用途 | 主なフラグ |
 | --- | --- | --- | --- |
 | `issue` | `list` | タスクを一覧 | `--status`、`--include-closed`（既定では非表示のキャンセル済みタスクも含める）、`--priority`、`--assignee`、`--project`、`--blocked`（未完了のブロック元または前ステージを待っているタスクのみ）、`--updated-since` / `--updated-until`（RFC3339 の期間指定、両方必須）、`--metadata`（繰り返し可）、`--property`（繰り返し可、`"名前=値"` または `"Score>=3"`、`"Due<2026-01-01"`、`"Notes~=text"` のような比較；`__none__` は未設定に一致）、`--limit`、`--offset`、`--sort`（`property:<名前または id>` に対応）、`--full-id`、`--resolve-properties`（JSON のみ；保存された id に加えてプロパティ名・選択肢名・メンバー名を返します）、`--fields`（JSON のみ；カンマ区切りで残すフィールドを指定） |
@@ -547,6 +551,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `workflow get/set <project-id>` | プロジェクトで有効なワークフローを表示または切り替え | `set <project-id> <workflow\|default>`: `--map old=new`（繰り返し可）、`--dry-run` でステータス移行計画を表示。切り替えはタスクの再割り当てや実行の開始を行いません。管理者とプロジェクトリードのみ |
 | `workflow` | `list/get/create/update/delete` | ワークフローを管理。`get` などは ID、ID プレフィックス、正確な名前、または `default` を受け付けます。ワークフローが宣言するステータスはワークスペースのカタログ項目で、`issue-status` で編集します | `create` / `update`: `--name`、`--description`、`--steps-file`（ステップの JSON 配列；全置換）；`update`: `--map old=new`（繰り返し可）、`--dry-run`。編集・削除はワークフロー所有者とワークスペース管理者のみ。プロジェクトで使用中のワークフローは削除不可 |
 | | `handoff set <workflow> <status-key>` | ステップの担当者、指示、遷移先を更新。`--route-by-instructions` を付けずに `--next` または `--back` を指定すると固定ルートに戻る | `--handler`（`none`、`project_lead`、`creator`、またはメンバー／エージェント／スクワッドの名前・UUID）、`--instructions` / `--instructions-file`、`--next`、`--back`、`--route-by-instructions`（エージェントとスクワッドのみ。両方の固定ルートを解除し、指示に従って遷移先を決定）、`--copy-for-project` |
+
 | `issue-status` | `list/get/create/update/archive` | すべてのワークフローが参照するワークスペースのステータスカタログを管理。タスクの現在ステータス変更は `issue status` を使用 | `create`: `--name`、`--category`、`--color`、`--key`、`--icon`；`update`: `--name`、`--description`、`--color`、`--icon`（空文字でカテゴリ既定に戻す）、`--position`；`list`: `--include-archived`。変更はワークスペースの owner / admin のみ |
 | `label` | `list/get/create/update/delete` | ワークスペースのラベルを管理 | `list`: `--resource-type`（`issue` または `skill`）、`--full-id`；`create`: `--name`、`--color`、`--resource-type`（`issue` または `skill`）、`--description` |
 | `property` | `list/get/create/update/archive/unarchive` | ワークスペースのカスタムプロパティを管理 | `create`: `--name`、`--type`（`text`、`number`、`select`、`multi_select`、`date`、`checkbox`、`url`、`actor`、`multi_actor`、`multi_text`、`multi_url`）、`--option`（繰り返し可、select 系のみ）；`list`: `--include-archived`；タイプは作成後に変更できません |

@@ -1283,7 +1283,8 @@
       "recent_group": "Recentes",
       "members_group": "Membros",
       "agents_group": "Agentes",
-      "squads_group": "Squads"
+      "squads_group": "Squads",
+      "programs_group": "Program"
     },
     "start_date": {
       "trigger_label": "Data de início",
@@ -1789,7 +1790,8 @@
       "member": "Membro",
       "project_lead": "Líder do projeto",
       "creator": "Criador da tarefa",
-      "project_lead_named": "{{name}} (líder do projeto)"
+      "project_lead_named": "{{name}} (líder do projeto)",
+      "program": "Programa"
     },
     "settings": {
       "title": "Fluxos de trabalho",
@@ -2005,7 +2007,15 @@
       "ref_effect_none": "Mesmo responsável · sem execução",
       "ref_effect_run": "{{name}} · executa na hora",
       "ref_effect_assign": "{{name}} · só troca o responsável",
-      "ref_effect_lead": "{{name}} · por projeto"
+      "ref_effect_lead": "{{name}} · por projeto",
+      "effect_program": "Programa · executa ao entrar na etapa",
+      "group_programs": "Programas",
+      "program_disabled": "Desativado",
+      "program_version": "Versão {{version}}",
+      "program_unavailable": "Este programa não está disponível.",
+      "program_source_forbidden": "Você não pode ler o código deste programa.",
+      "program_preview_note": "Pré-visualização somente leitura do programa salvo.",
+      "unknown_handler": "O responsável desta etapa ({{type}}) não é compatível aqui, portanto não pode ser salvo."
     },
     "columns": {
       "new_status": "Novo status...",
@@ -2302,5 +2312,50 @@
     "project_updated": "Projeto atualizado",
     "issue_moved": "Tarefa movida",
     "issue_updated": "Tarefa atualizada"
+  },
+  "programs": {
+    "title": "Programas",
+    "description": "Programas Bash salvos que este workspace pode executar e as execuções que eles produziram.",
+    "create": "Novo programa",
+    "search": "Buscar programas",
+    "include_disabled": "Incluir desativados",
+    "column_name": "Nome",
+    "column_version": "Versão",
+    "column_state": "Estado",
+    "column_id": "ID",
+    "column_digest": "Resumo",
+    "version": "v{{version}}",
+    "disabled": "Desativado",
+    "enabled": "Ativado",
+    "actions": "Ações do programa",
+    "open": "Abrir",
+    "edit": "Editar",
+    "disable": "Desativar",
+    "empty": "Ainda não há programas.",
+    "previous": "Anterior",
+    "next": "Próximo",
+    "created_toast": "“{{name}}” criado",
+    "updated_toast": "“{{name}}” salvo",
+    "disabled_toast": "“{{name}}” desativado",
+    "write_error": "Não foi possível salvar o programa",
+    "write_description": "Um programa executa apenas o script salvo, sem argumentos e sem modelo.",
+    "field_description": "Descrição",
+    "field_script": "Script",
+    "script_unchanged": "Deixe em branco para manter o script salvo",
+    "cancel": "Cancelar",
+    "save": "Salvar",
+    "detail_title": "Programa",
+    "detail_description": "Detalhe somente leitura do programa salvo e de suas execuções.",
+    "not_found": "Este programa não está disponível.",
+    "runs_title": "Execuções",
+    "runs_empty": "Ainda não há execuções.",
+    "source_unavailable": "Você não pode ler o código deste programa.",
+    "run_cancelled": "Cancelamento solicitado",
+    "cancel_run": "Cancelar",
+    "exitcode": "Código de saída",
+    "no_exitcode": "nenhum",
+    "truncated": "… truncado",
+    "stream_stdout": "Saída padrão",
+    "stream_stderr": "Erro padrão"
   }
 }

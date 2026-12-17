@@ -1,8 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Lock, UserMinus } from "@multica/ui/icons";
-import type { Agent, IssueAssigneeType, MemberRole, MemberWithUser, Squad, UpdateIssueRequest } from "@multica/core/types";
+import { Lock, Terminal, UserMinus } from "@multica/ui/icons";
+import type { Agent, IssueAssigneeType, MemberRole, MemberWithUser, ProgramSummary, Squad, UpdateIssueRequest } from "@multica/core/types";
 import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import { isAgentRuntimeBound } from "@multica/core/agents";
@@ -10,6 +10,7 @@ import { canAssignAgentToIssue } from "@multica/core/permissions";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { memberListOptions, agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
+import { useProgramName, usePrograms } from "@multica/core/programs";
 import { useAssigneePicksStore, selectAssigneePicks, rankAssigneePicks } from "@multica/core/issues/stores/assignee-picks-store";
 import { ActorAvatar } from "../../../common/actor-avatar";
 import { DeferredPopup } from "../../../common/deferred-popup";
@@ -125,10 +126,12 @@ function AssigneePickerImpl({
   const [filter, setFilter] = useState("");
   const choices = useAssigneeChoices(filter);
   const { getActorName } = useActorName();
+  const wsId = useWorkspaceId();
+  const programName = useProgramName(wsId, assigneeType === "program" ? assigneeId : null);
 
   const triggerLabel =
     assigneeType && assigneeId
-      ? getActorName(assigneeType, assigneeId)
+      ? (assigneeType === "program" ? programName : null) ?? getActorName(assigneeType, assigneeId)
       : t(($) => $.pickers.assignee.trigger_unassigned);
 
   return (
@@ -263,6 +266,10 @@ function useAssigneeChoices(filter: string) {
   const assignableSquads = squads.filter(
     (s) => !s.archived_at && assignableAgentIds.has(s.leader_id),
   );
+  // The server refuses a guest's Program assignment and refuses a disabled
+  // Program outright, so neither is offered here: every row is a pick the
+  // server would accept or explain.
+  const { programs } = usePrograms(wsId, { enabled: role !== "guest" });
 
   const query = filter.trim().toLowerCase();
   const filteredMembers = members
@@ -274,6 +281,9 @@ function useAssigneeChoices(filter: string) {
   const filteredSquads = assignableSquads
     .filter((s) => s.name.toLowerCase().includes(query) || matchesPinyin(s.name, query))
     .sort((a, b) => getFreq("squad", b.id) - getFreq("squad", a.id));
+  const filteredPrograms = programs
+    .filter((p) => !p.disabled_at)
+    .filter((p) => p.name.toLowerCase().includes(query) || matchesPinyin(p.name, query));
   // Recent: the top 3 actors this user picked most often on this device in
   // this workspace. Entries whose actor is gone or no longer pickable —
   // member removed, agent/squad archived or hidden above — are skipped so the
@@ -301,6 +311,7 @@ function useAssigneeChoices(filter: string) {
     filteredMembers,
     filteredAgents,
     filteredSquads,
+    filteredPrograms,
   };
 }
 
@@ -327,7 +338,7 @@ function AssigneeOptions({
   onPick: (updates: Partial<UpdateIssueRequest>) => void;
 }) {
   const { t } = useT("issues");
-  const { recent, filteredMembers, filteredAgents, filteredSquads } = choices;
+  const { recent, filteredMembers, filteredAgents, filteredSquads, filteredPrograms } = choices;
   const recordPick = useRecordAssigneePick();
 
   const isSelected = (type: string, id: string) =>
@@ -375,6 +386,20 @@ function AssigneeOptions({
     >
       <ActorAvatar actorType="squad" actorId={s.id} size="sm" />
       <span className="truncate">{s.name}</span>
+    </PickerItem>
+  );
+
+  // Programs are executors, not people or agents: the terminal glyph keeps a
+  // same-named Program distinguishable from the member or agent beside it, and
+  // the pick writes the Program UUID, never its display name.
+  const renderProgram = (p: ProgramSummary) => (
+    <PickerItem
+      key={p.id}
+      selected={isSelected("program", p.id)}
+      onClick={() => pickActor("program", p.id)}
+    >
+      <Terminal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <span className="truncate">{p.name}</span>
     </PickerItem>
   );
 
@@ -426,9 +451,16 @@ function AssigneeOptions({
         </PickerSection>
       )}
 
+      {filteredPrograms.length > 0 && (
+        <PickerSection label={t(($) => $.pickers.assignee.programs_group)}>
+          {filteredPrograms.map(renderProgram)}
+        </PickerSection>
+      )}
+
       {filteredMembers.length === 0 &&
         filteredAgents.length === 0 &&
         filteredSquads.length === 0 &&
+        filteredPrograms.length === 0 &&
         filter && <PickerEmpty />}
     </>
   );

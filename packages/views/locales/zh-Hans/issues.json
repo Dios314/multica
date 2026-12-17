@@ -1224,7 +1224,8 @@
       "recent_group": "最近",
       "members_group": "成员",
       "agents_group": "智能体",
-      "squads_group": "小队"
+      "squads_group": "小队",
+      "programs_group": "Program"
     },
     "start_date": {
       "trigger_label": "开始日期",
@@ -1721,7 +1722,8 @@
       "member": "成员",
       "project_lead": "项目负责人",
       "creator": "任务创建者",
-      "project_lead_named": "{{name}}（项目负责人）"
+      "project_lead_named": "{{name}}（项目负责人）",
+      "program": "程序"
     },
     "settings": {
       "title": "工作流",
@@ -1923,7 +1925,15 @@
       "ref_effect_none": "负责人不变 · 不启动运行",
       "ref_effect_run": "{{name}} · 立即运行",
       "ref_effect_assign": "{{name}} · 只改负责人",
-      "ref_effect_lead": "{{name}} · 按项目解析"
+      "ref_effect_lead": "{{name}} · 按项目解析",
+      "effect_program": "程序 · 进入该步骤时运行",
+      "group_programs": "程序",
+      "program_disabled": "已停用",
+      "program_version": "版本 {{version}}",
+      "program_unavailable": "该程序不可用。",
+      "program_source_forbidden": "你无法读取该程序的脚本。",
+      "program_preview_note": "已保存程序的只读预览。",
+      "unknown_handler": "此步骤的处理者（{{type}}）在此不受支持，因此无法保存。"
     },
     "columns": {
       "new_status": "新建状态...",
@@ -2207,5 +2217,50 @@
     "project_updated": "项目已更新",
     "issue_moved": "任务已移动",
     "issue_updated": "任务已更新"
+  },
+  "programs": {
+    "title": "程序",
+    "description": "此工作区可以运行的已保存 Bash 程序，以及它们产生的运行记录。",
+    "create": "新建程序",
+    "search": "搜索程序",
+    "include_disabled": "包含已停用",
+    "column_name": "名称",
+    "column_version": "版本",
+    "column_state": "状态",
+    "column_id": "ID",
+    "column_digest": "摘要",
+    "version": "v{{version}}",
+    "disabled": "已停用",
+    "enabled": "已启用",
+    "actions": "程序操作",
+    "open": "打开",
+    "edit": "编辑",
+    "disable": "停用",
+    "empty": "暂无程序。",
+    "previous": "上一页",
+    "next": "下一页",
+    "created_toast": "已创建 \"{{name}}\"",
+    "updated_toast": "已保存 \"{{name}}\"",
+    "disabled_toast": "已停用 \"{{name}}\"",
+    "write_error": "无法保存该程序",
+    "write_description": "程序只运行已保存的脚本，没有参数，也不使用模型。",
+    "field_description": "描述",
+    "field_script": "脚本",
+    "script_unchanged": "留空则保留已保存的脚本",
+    "cancel": "取消",
+    "save": "保存",
+    "detail_title": "程序",
+    "detail_description": "已保存程序及其运行记录的只读详情。",
+    "not_found": "该程序不可用。",
+    "runs_title": "运行记录",
+    "runs_empty": "暂无运行记录。",
+    "source_unavailable": "你无法读取该程序的脚本。",
+    "run_cancelled": "已请求取消",
+    "cancel_run": "取消",
+    "exitcode": "退出码",
+    "no_exitcode": "无",
+    "truncated": "... 已截断",
+    "stream_stdout": "标准输出",
+    "stream_stderr": "标准错误"
   }
 }

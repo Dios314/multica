@@ -88,7 +88,9 @@
     "toast_failed": "Échec de l'action",
     "create_will_start": "{{name}} commencera à travailler juste après la création.",
     "create_will_start_squad": "Le chef de {{name}} l'examinera et commencera à répartir le travail juste après la création.",
-    "create_parked": "Assigné — ne démarrera pas tant que la tâche est dans À planifier."
+    "create_parked": "Assigné — ne démarrera pas tant que la tâche est dans À planifier.",
+    "create_will_start_program": "Le Program {{name}} s'exécutera une fois juste après la création.",
+    "create_program_blocked": "Ce Program ne démarrera pas : {{reason}}"
   },
   "create_squad": {
     "title": "Créer un squad",

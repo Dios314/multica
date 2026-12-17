@@ -268,6 +268,31 @@ describe("useRealtimeSync — comment activity cache coherence", () => {
     expect(qc.getQueryState(updatedBoardKey)?.isInvalidated).toBe(false);
   });
 
+  it("actively invalidates timeline on comment:created for Program results instead of refetchType none", () => {
+    const timelineKey = issueKeys.timeline("issue-1");
+    qc.setQueryData(timelineKey, []);
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+
+    const { ws, handlers } = createRecordingWs();
+    renderHook(() => useRealtimeSync(ws, createStores()), {
+      wrapper: createWrapper(qc),
+    });
+
+    handlers["comment:created"]?.({
+      comment: {
+        id: "c-prog-1",
+        issue_id: "issue-1",
+        author_type: "program",
+        author_id: "prog-1",
+        program_run_id: "run-1",
+        content: "",
+      },
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: timelineKey });
+    expect(qc.getQueryState(timelineKey)?.isInvalidated).toBe(true);
+  });
+
   it.each(["task:completed", "task:failed", "task:cancelled"] as const)(
     "reconciles issue timeline and detail when %s arrives even if a follow-up task event lands immediately",
     async (eventType) => {

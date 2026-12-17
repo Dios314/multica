@@ -147,6 +147,8 @@ export interface EditorExtensionsOptions {
   getMentionContextItems?: () => MentionItem[];
   mentionHideGuests?: boolean;
   mentionHideSquads?: boolean;
+  /** Offer workspace Programs as explicit @ targets (Issue comment composers only). */
+  mentionIncludePrograms?: boolean;
   /** When true, attach the `/` picker. Default false. */
   enableSlashCommands?: boolean;
   /**
@@ -261,7 +263,7 @@ export function createEditorExtensions(
       ...(options.disableMentions
         ? { suggestion: { allow: () => false } }
         : options.queryClient
-          ? { suggestion: createMentionSuggestion(options.queryClient, { mode: options.mentionMode, getContextItems: options.getMentionContextItems, hideGuests: options.mentionHideGuests, hideSquads: options.mentionHideSquads }) }
+          ? { suggestion: createMentionSuggestion(options.queryClient, { mode: options.mentionMode, getContextItems: options.getMentionContextItems, hideGuests: options.mentionHideGuests, hideSquads: options.mentionHideSquads, includePrograms: options.mentionIncludePrograms }) }
           : {}),
     }),
     // `#` Issue quick mention — uses the same trigger-arming & local index

@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS uq_program_workflow_entry_current;

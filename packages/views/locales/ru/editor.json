@@ -123,6 +123,7 @@
   "mention": {
     "group_users": "Участники",
     "group_agents": "Агенты",
+    "group_programs": "Program",
     "group_recent_mentions": "Недавние",
     "group_issues": "Задачи",
     "group_projects": "Проекты",
@@ -130,6 +131,7 @@
     "all_members": "Все участники",
     "agent_badge": "Агент",
     "squad_badge": "Команда",
+    "program_badge": "Program",
     "searching": "Поиск...",
     "no_results": "Нет результатов",
     "group_current": "Текущая страница",

@@ -100,6 +100,10 @@ AI 代理在目前執行所屬的任務中 @自己，評論會正常儲存，但
 
 AI 代理可以在自己的回覆中 @其他 AI 代理。A @ B、B 又 @ A 時，系統會合並同一時刻的重複執行，但不會判斷這段協作該不該結束。什麼時候停，要寫進 AI 代理指令。
 
+## 在留言中提及 Program
+
+若要在不變更負責人或狀態的情況下透過留言觸發工作區內已啟用的 Bash **Program**，請插入結構化連結 `[@Name](mention://program/<uuid>)`。純文字 `@Name`、程式碼區塊、任務描述與 `/note` 留言皆不會觸發 Program，且 Program 絕不會作為隱式回覆目標自動執行。同一則留言中重複提及同一個 Program 只會建立一次執行；僅提及 Program 的留言不會觸發隱式 AI 代理預設回覆，並會回傳各目標的 `trigger_outcomes`（`queued`、`coalesced` 或 `blocked`）。 在 Web 與桌面的評論輸入框中輸入 `@` 並從 **Programs** 分組選取 Program；輸入框會插入結構化連結，並顯示每個被提及的 Program 是否會啟動。描述、文件與聊天不提供 Program 分組。
+
 ## 接下來
 
 - [評論](/comments) — 回覆、解決討論、通知和訂閱。

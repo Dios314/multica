@@ -1,5 +1,6 @@
 import type { CommentAuthorType, CommentSupplementReceipt, Reaction } from "./comment";
 import type { Attachment } from "./attachment";
+import type { ProgramResultMetadata } from "./program";
 
 export interface TimelineEntry {
   type: "activity" | "comment";
@@ -48,6 +49,11 @@ export interface TimelineEntry {
   deleted_at?: string | null;
   /** Set by frontend coalescing when consecutive identical activities are merged. */
   coalesced_count?: number;
+  /** Links a trusted Program result comment to its originating Program and Run. */
+  program_id?: string;
+  run_id?: string;
+  program_run_id?: string;
+  program_result?: ProgramResultMetadata;
   /** Client-only optimistic delivery state for newly submitted comments. */
   optimistic_status?: "pending" | "failed";
   /** Optional error text shown when `optimistic_status === "failed"`. */

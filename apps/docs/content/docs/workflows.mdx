@@ -97,6 +97,23 @@ Removing a column may ask you to choose a new status for issues already in it. O
 
 To delete a workflow, first switch the projects using it to another workflow. Issues keep their current status.
 
+## Hand a step to a Program
+
+A step can also be handed to a saved [Program](/programs): choose **Program** in **On entering, hand to** and pick one from the **Programs** section. The step stores only the Program's ID, so renaming the Program never rebinds the step.
+
+A Program step shows a read-only preview of the saved Program instead of a script field. It stores no instructions and no instruction-based routing; a write that supplies them is refused.
+
+Entering the step runs the Program's saved script once, with no arguments and no model. The Run's exit code decides where the issue goes:
+
+| Run outcome | Where the issue goes |
+|---|---|
+| Normal exit 0 | The step's next status |
+| Normal non-zero exit | The step's send-back status |
+| No normal exit (start failure, signal, deadline) | Nowhere; the entry records an explicit failure |
+| Cancelled or expired | Nowhere |
+
+Output text never decides the outcome. A step whose Program cannot be bound (disabled Program, no single approved directory, missing authority) records a blocked entry and starts nothing; the issue keeps the status the move set.
+
 ## Related guides
 
 - [Projects](/projects) — organize the issues that follow a workflow.

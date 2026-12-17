@@ -772,3 +772,128 @@ func stepCommandsBrief(in BriefInput) string {
 	in.StepCommands = true
 	return Brief(in)
 }
+
+const testProgramID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+
+func programDefinition() Definition {
+	def := Definition{Name: "Delivery", Steps: stepsFor(ArrangeKeys([]string{"backlog", "implement", "code_review", "blocked"}))}
+	return withHandoffs(def, []Step{
+		{StatusKey: "implement", Handler: Handler{Type: HandlerProgram, ID: testProgramID}, NextStatusKey: "code_review", BackStatusKey: "backlog"},
+		{StatusKey: "code_review", Handler: Handler{Type: HandlerProjectLead}, NextStatusKey: "done"},
+	})
+}
+
+func TestProgramHandoffKeepsItsIDThroughEncodeAndDecode(t *testing.T) {
+	def := programDefinition()
+	raw, err := EncodeSteps(def.Steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "instructions") || strings.Contains(string(raw), "route_by_instructions") {
+		t.Fatalf("a program step must store no instructions or routing: %s", raw)
+	}
+	got, err := DecodeSteps(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, ok := Definition{Steps: got}.Step("implement")
+	if !ok {
+		t.Fatal("implement step missing after a round trip")
+	}
+	if step.Handler.Type != HandlerProgram || step.Handler.ID != testProgramID {
+		t.Fatalf("program handler = %+v, want type program and the same id", step.Handler)
+	}
+	if step.NextStatusKey != "code_review" || step.BackStatusKey != "backlog" {
+		t.Fatalf("program step routes = %q/%q, want the configured next and back", step.NextStatusKey, step.BackStatusKey)
+	}
+}
+
+func TestProgramHandoffValidates(t *testing.T) {
+	def := programDefinition()
+	if err := ValidateHandoff(NormalizeHandoff(Step{StatusKey: "implement", Handler: Handler{Type: HandlerProgram, ID: testProgramID}}), def); err != nil {
+		t.Fatalf("a program step with an id is valid: %v", err)
+	}
+	cases := map[string]struct {
+		step Step
+		want string
+	}{
+		"needs an id":          {step: Step{StatusKey: "implement", Handler: Handler{Type: HandlerProgram}}, want: "choose a program"},
+		"refuses instructions": {step: Step{StatusKey: "implement", Handler: Handler{Type: HandlerProgram, ID: testProgramID}, Instructions: "echo hi"}, want: "stores no instructions"},
+		"refuses routing":      {step: Step{StatusKey: "implement", Handler: Handler{Type: HandlerProgram, ID: testProgramID}, RouteByInstructions: true}, want: "cannot route by instructions"},
+		"unknown handler":      {step: Step{StatusKey: "implement", Handler: Handler{Type: "robot", ID: testProgramID}}, want: "unknown handler"},
+		"parks on backlog":     {step: Step{StatusKey: "backlog", Handler: Handler{Type: HandlerProgram, ID: testProgramID}}, want: "cannot be handed off"},
+	}
+	for label, tc := range cases {
+		t.Run(label, func(t *testing.T) {
+			err := ValidateHandoff(NormalizeHandoff(tc.step), def)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("ValidateHandoff = %v, want it to mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestNormalizeHandoffKeepsProgramDataForValidation(t *testing.T) {
+	// Normalizing must not silently drop what a Program step may not store:
+	// the write is refused instead.
+	s := NormalizeHandoff(Step{StatusKey: " implement ", Handler: Handler{Type: HandlerProgram, ID: " " + testProgramID + " "}, Instructions: " echo hi ", RouteByInstructions: true})
+	if s.Handler.ID != testProgramID {
+		t.Fatalf("program id = %q, want it trimmed and kept", s.Handler.ID)
+	}
+	if s.Instructions != "echo hi" || !s.RouteByInstructions {
+		t.Fatalf("program step = %+v, want instructions and routing kept for validation", s)
+	}
+	// A stale id left by a type switch is still dropped for the types that
+	// carry none.
+	if got := NormalizeHandoff(Step{StatusKey: "a", Handler: Handler{Type: HandlerProjectLead, ID: testProgramID}}); got.Handler.ID != "" {
+		t.Fatalf("project-lead id = %q, want it dropped", got.Handler.ID)
+	}
+}
+
+func TestProgramStepHandsOffWithoutRoutingWork(t *testing.T) {
+	step := Step{StatusKey: "implement", Handler: Handler{Type: HandlerProgram, ID: testProgramID}}
+	if !step.HandsOff() {
+		t.Fatal("a program step hands the issue off")
+	}
+	if step.RoutesWork() {
+		t.Fatal("a program step must not route work by instructions")
+	}
+	typ, id, ok := ResolveHandler(step, db.Project{}, "member", pgtype.UUID{})
+	if !ok || typ != "program" || uuidString(id) != testProgramID {
+		t.Fatalf("ResolveHandler = %q, %v, %v; want the program pair", typ, uuidString(id), ok)
+	}
+	if _, _, ok := ResolveHandler(Step{StatusKey: "implement", Handler: Handler{Type: HandlerProgram, ID: "not-a-uuid"}}, db.Project{}, "member", pgtype.UUID{}); ok {
+		t.Fatal("an unparseable program id must not resolve")
+	}
+}
+
+func TestProgramStepResolvesItsNextAndBackStatus(t *testing.T) {
+	def := programDefinition()
+	if got := def.NextStatus("implement"); got != "code_review" {
+		t.Fatalf("program next = %q, want its configured next status", got)
+	}
+	step, _ := def.Step("implement")
+	if step.BackStatusKey != "backlog" {
+		t.Fatalf("program back = %q, want its configured send-back status", step.BackStatusKey)
+	}
+	// With no configured next status, a program step falls back to the next
+	// column like every other handoff, and a step at the end names none.
+	plain := withHandoffs(
+		Definition{Steps: stepsFor(ArrangeKeys([]string{"implement", "code_review"}))},
+		[]Step{{StatusKey: "implement", Handler: Handler{Type: HandlerProgram, ID: testProgramID}}},
+	)
+	if got := plain.NextStatus("implement"); got != "code_review" {
+		t.Fatalf("program next without a choice = %q, want the next column", got)
+	}
+	last := withHandoffs(
+		Definition{Steps: stepsFor(ArrangeKeys([]string{"implement"}))},
+		[]Step{{StatusKey: "implement", Handler: Handler{Type: HandlerProgram, ID: testProgramID}}},
+	)
+	if got := last.NextStatus("implement"); got != "done" {
+		t.Fatalf("program next at the end = %q, want done", got)
+	}
+}
+
+func uuidString(id pgtype.UUID) string {
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id.Bytes[0:4], id.Bytes[4:6], id.Bytes[6:8], id.Bytes[8:10], id.Bytes[10:16])
+}

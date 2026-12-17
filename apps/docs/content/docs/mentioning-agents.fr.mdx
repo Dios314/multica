@@ -100,6 +100,10 @@ Lorsqu'un agent se mentionne sur la tâche à laquelle appartient son exécution
 
 Les agents peuvent @mentionner d'autres agents dans leurs réponses. Lorsque A @mentionne B et que B @mentionne A en retour, le système fusionne les exécutions en double au même moment, mais il ne décide pas si la collaboration doit prendre fin. Indiquez dans les instructions de l'agent quand s'arrêter.
 
+## Mentionner un Program
+
+Pour invoquer un **Program** Bash activé depuis un commentaire sans changer l'assigné ni le statut, insérez le lien structuré `[@Name](mention://program/<uuid>)`. Le texte `@Name`, les blocs de code, les descriptions et les commentaires `/note` ne lancent jamais de Program, et un Program n'est jamais invoqué implicitement par une réponse. Les liens en double vers le même Program dans un commentaire créent une seule exécution ; un commentaire ciblant uniquement des Programs supprime le routage implicite vers un agent et renvoie `trigger_outcomes` par cible (`queued`, `coalesced` ou `blocked`). Dans les éditeurs de commentaire Web et desktop, tapez `@` et choisissez le Program dans le groupe **Programs** ; l'éditeur insère le lien structuré et indique si chaque Program mentionné démarrera. Le groupe Program n'est pas proposé dans les descriptions, les docs ni le chat.
+
 ## Étapes suivantes
 
 - [Commentaires](/comments) — réponses, résolution des fils, notifications et abonnements.

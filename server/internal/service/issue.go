@@ -138,6 +138,11 @@ type IssueCreateOpts struct {
 	// still resolving, then promotes the returned task after attachment binding.
 	// Zero preserves the ordinary immediate enqueue path.
 	AssignedAgentRunFireAt time.Time
+
+	// AfterCreateInTx runs inside the issue creation transaction right before
+	// commit (e.g. atomic Program Run admission). Returning an error rolls back
+	// the entire creation so a failed assignment leaves no issue or work.
+	AfterCreateInTx func(ctx context.Context, qtx *db.Queries, issue db.Issue) error
 }
 
 // ErrActiveDuplicate signals that the duplicate guard found an active
@@ -602,6 +607,12 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, qtx, issue, opts.AssignedAgentRunFireAt)
 		if err != nil {
 			return IssueCreateResult{}, fmt.Errorf("create deferred channel issue task: %w", err)
+		}
+	}
+
+	if opts.AfterCreateInTx != nil {
+		if err := opts.AfterCreateInTx(ctx, qtx, issue); err != nil {
+			return IssueCreateResult{}, err
 		}
 	}
 

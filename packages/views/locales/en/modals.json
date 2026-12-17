@@ -88,7 +88,9 @@
     "toast_failed": "Action failed",
     "create_will_start": "{{name}} will start working right after creation.",
     "create_will_start_squad": "{{name}}'s leader will review it and start assigning work right after creation.",
-    "create_parked": "Assigned — won't start working in Backlog."
+    "create_parked": "Assigned — won't start working in Backlog.",
+    "create_will_start_program": "Program {{name}} will run once right after creation.",
+    "create_program_blocked": "This Program won't start: {{reason}}"
   },
   "create_squad": {
     "title": "Create squad",

@@ -115,6 +115,7 @@
   "mention": {
     "group_users": "Miembros",
     "group_agents": "Agentes",
+    "group_programs": "Program",
     "group_recent_mentions": "Recientes",
     "group_issues": "Tareas",
     "group_projects": "Proyectos",
@@ -122,6 +123,7 @@
     "all_members": "Todos los miembros",
     "agent_badge": "Agente",
     "squad_badge": "Squad",
+    "program_badge": "Program",
     "searching": "Buscando...",
     "no_results": "Sin resultados",
     "group_current": "Página actual",

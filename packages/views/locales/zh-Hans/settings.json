@@ -695,7 +695,8 @@
       "channels": "消息渠道",
       "workflows": "工作流",
       "voice_input": "语音输入",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "programs": "程序"
     },
     "groups": {
       "personal": "个人",

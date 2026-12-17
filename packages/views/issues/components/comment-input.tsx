@@ -310,13 +310,13 @@ function CommentInput({
     scope: issueId,
   });
   const { focused, focusProps } = useComposerFocus();
-  const showsTriggerChips = recipients.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention;
+  const showsTriggerChips = recipients.length > 0 || triggerPreview.programs.length > 0 || triggerPreview.blocked.length > 0 || triggerPreview.hasAllMembersMention;
 
   return (<>
     {annotationComposer?.render({
       submit, submitting, uploading: gate.uploading, restart: routing.restartTaskIds.length > 0,
       draftContent: content, annotations,
-      recipients: <CommentTriggerChips recipients={recipients} blocked={triggerPreview.blocked}
+      recipients: <CommentTriggerChips recipients={recipients} programs={triggerPreview.programs} blocked={triggerPreview.blocked}
         hasAllMembersMention={triggerPreview.hasAllMembersMention} draftContent={composedContent} onActionChange={setAction} />,
     })}
     <div
@@ -371,6 +371,7 @@ function CommentInput({
           debounceMs={100}
           currentIssueId={issueId}
           attachments={pendingAttachments}
+          mentionIncludePrograms
           enableSlashCommands={!guest}
           slashCommandMode="command"
           quickActionMenu={quickActionMenu}
@@ -420,6 +421,7 @@ function CommentInput({
           </p>
         ) : <CommentTriggerChips
           recipients={recipients}
+          programs={triggerPreview.programs}
           blocked={triggerPreview.blocked}
           hasAllMembersMention={triggerPreview.hasAllMembersMention}
           draftContent={composedContent}

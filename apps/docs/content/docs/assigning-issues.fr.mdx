@@ -101,6 +101,10 @@ Utilisez `--no-start` lorsque l'assignation doit enregistrer le responsable sans
 
 Si une assignation ou un changement de statut ne démarre aucune exécution — par exemple parce que la tâche est en `backlog` ou que l'agent n'a pas de runtime — la commande en indique la raison sur stderr. Avec `--no-start`, elle n'affiche une note sur stderr que si l'option a effectivement empêché une exécution que la modification aurait autrement déclenchée (comme un passage de relais de workflow vers un agent), en restant silencieuse pour les autres cas sans exécution. `issue batch update` affiche la même indication dans sa colonne de raison.
 
+## Assigner un Program
+
+Vous pouvez également assigner une tâche à un **Program** Bash activé dans l'espace de travail (`assignee_type: "program"`, `assignee_id: "<program-uuid>"` ; en CLI, `--to program:<uuid>` ou `--to-id <uuid>`). Chaque changement effectif vers un Program crée une exécution sur l'unique répertoire local approuvé du projet, sans appel à un modèle d'IA. Une réassignation ou un retrait bloque les exécutions en attente obsolètes, et chaque exécution terminée publie un commentaire de résultat en lecture seule (`{"stdout","stderr","exitcode"}`) avec `program_id` et `run_id` séparés. Dans les applications Web et desktop, choisissez le Program dans le groupe **Programs** du sélecteur de responsable ; le sélecteur envoie l'UUID du Program, jamais un membre ou un agent homonyme, et ne liste que les Programs activés.
+
 ## Étapes suivantes
 
 - [@mentionner des agents dans les commentaires](/mentioning-agents) — traitez une nouvelle question sans changer l'assigné.

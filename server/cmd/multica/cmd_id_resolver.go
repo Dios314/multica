@@ -525,12 +525,14 @@ type actorDisplayLookup struct {
 }
 
 type actorDisplayLookupState struct {
-	members       map[string]string
-	agents        map[string]string
-	squads        map[string]string
-	membersLoaded bool
-	agentsLoaded  bool
-	squadsLoaded  bool
+	members        map[string]string
+	agents         map[string]string
+	squads         map[string]string
+	programs       map[string]string
+	membersLoaded  bool
+	agentsLoaded   bool
+	squadsLoaded   bool
+	programsLoaded bool
 }
 
 func loadActorDisplayLookup(ctx context.Context, client *cli.APIClient) actorDisplayLookup {
@@ -599,6 +601,27 @@ func (l actorDisplayLookup) loadSquads() {
 	}
 }
 
+func (l actorDisplayLookup) loadPrograms() {
+	if l.state == nil || l.state.programsLoaded {
+		return
+	}
+	l.state.programsLoaded = true
+	l.state.programs = map[string]string{}
+	if l.client == nil || l.client.WorkspaceID == "" {
+		return
+	}
+	var resp struct {
+		Programs []map[string]any `json:"programs"`
+	}
+	if err := l.client.GetJSON(l.ctx, "/api/programs?include_disabled=true", &resp); err == nil {
+		for _, p := range resp.Programs {
+			if id := strVal(p, "id"); id != "" {
+				l.state.programs[id] = strVal(p, "name")
+			}
+		}
+	}
+}
+
 func (l actorDisplayLookup) actor(actorType, id string) string {
 	if actorType == "" || id == "" {
 		return ""
@@ -623,6 +646,13 @@ func (l actorDisplayLookup) actor(actorType, id string) string {
 		if l.state != nil && l.state.squads != nil {
 			if name := l.state.squads[id]; name != "" {
 				return "squad:" + name
+			}
+		}
+	case "program":
+		l.loadPrograms()
+		if l.state != nil && l.state.programs != nil {
+			if name := l.state.programs[id]; name != "" {
+				return "program:" + name
 			}
 		}
 	}

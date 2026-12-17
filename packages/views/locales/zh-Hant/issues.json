@@ -1224,7 +1224,8 @@
       "recent_group": "最近",
       "members_group": "成員",
       "agents_group": "AI 代理",
-      "squads_group": "小隊"
+      "squads_group": "小隊",
+      "programs_group": "Program"
     },
     "start_date": {
       "trigger_label": "開始日期",
@@ -1721,7 +1722,8 @@
       "member": "成員",
       "project_lead": "專案負責人",
       "creator": "任務建立者",
-      "project_lead_named": "{{name}}（專案負責人）"
+      "project_lead_named": "{{name}}（專案負責人）",
+      "program": "程式"
     },
     "settings": {
       "title": "工作流",
@@ -1923,7 +1925,15 @@
       "ref_effect_none": "負責人不變 · 不啟動執行",
       "ref_effect_run": "{{name}} · 立即執行",
       "ref_effect_assign": "{{name}} · 只改負責人",
-      "ref_effect_lead": "{{name}} · 按專案解析"
+      "ref_effect_lead": "{{name}} · 按專案解析",
+      "effect_program": "程式 · 進入此步驟時執行",
+      "group_programs": "程式",
+      "program_disabled": "已停用",
+      "program_version": "版本 {{version}}",
+      "program_unavailable": "此程式無法使用。",
+      "program_source_forbidden": "你無法讀取此程式的腳本。",
+      "program_preview_note": "已儲存程式的唯讀預覽。",
+      "unknown_handler": "此步驟的處理者（{{type}}）在此不受支援，因此無法儲存。"
     },
     "columns": {
       "new_status": "新建狀態…",
@@ -2207,5 +2217,50 @@
     "project_updated": "專案已更新",
     "issue_moved": "任務已移動",
     "issue_updated": "任務已更新"
+  },
+  "programs": {
+    "title": "程式",
+    "description": "此工作區可以執行的已儲存 Bash 程式，以及它們產生的執行紀錄。",
+    "create": "新增程式",
+    "search": "搜尋程式",
+    "include_disabled": "包含已停用",
+    "column_name": "名稱",
+    "column_version": "版本",
+    "column_state": "狀態",
+    "column_id": "ID",
+    "column_digest": "摘要",
+    "version": "v{{version}}",
+    "disabled": "已停用",
+    "enabled": "已啟用",
+    "actions": "程式操作",
+    "open": "開啟",
+    "edit": "編輯",
+    "disable": "停用",
+    "empty": "尚無程式。",
+    "previous": "上一頁",
+    "next": "下一頁",
+    "created_toast": "已建立「{{name}}」",
+    "updated_toast": "已儲存「{{name}}」",
+    "disabled_toast": "已停用「{{name}}」",
+    "write_error": "無法儲存該程式",
+    "write_description": "程式只執行已儲存的腳本，沒有參數，也不使用模型。",
+    "field_description": "描述",
+    "field_script": "腳本",
+    "script_unchanged": "留空則保留已儲存的腳本",
+    "cancel": "取消",
+    "save": "儲存",
+    "detail_title": "程式",
+    "detail_description": "已儲存程式及其執行紀錄的唯讀詳情。",
+    "not_found": "此程式無法使用。",
+    "runs_title": "執行紀錄",
+    "runs_empty": "尚無執行紀錄。",
+    "source_unavailable": "你無法讀取此程式的腳本。",
+    "run_cancelled": "已要求取消",
+    "cancel_run": "取消",
+    "exitcode": "結束代碼",
+    "no_exitcode": "無",
+    "truncated": "… 已截斷",
+    "stream_stdout": "標準輸出",
+    "stream_stderr": "標準錯誤"
   }
 }

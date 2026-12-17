@@ -100,6 +100,10 @@ import { SteerDemo } from "@/components/demos/steer-demo";
 
 에이전트도 자신의 답변에서 다른 에이전트를 @멘션할 수 있습니다. A가 B를 @멘션하고 B가 다시 A를 @멘션하면 시스템은 같은 시점의 중복 실행을 합치지만 이 협업을 끝내야 하는지는 판단하지 않습니다. 언제 멈출지는 에이전트 지시문에 작성하세요.
 
+## 댓글에서 Program 멘션하기
+
+담당자나 상태를 바꾸지 않고 댓글에서 활성화된 Bash **Program**을 실행하려면 구조화된 링크 `[@Name](mention://program/<uuid>)`을 입력하세요. 일반 `@Name` 텍스트, 코드 블록, 이슈 설명, `/note` 댓글은 Program을 실행하지 않으며, Program은 암묵적 답글 대상으로 호출되지 않습니다. 한 댓글에 같은 Program을 여러 번 멘션해도 실행은 1건만 생성됩니다. Program만 멘션한 댓글은 암묵적 에이전트 답글 라우팅을 억제하고 대상별 `trigger_outcomes`(`queued`, `coalesced`, `blocked`)를 반환합니다. 웹 및 데스크톱 댓글 입력기에서는 `@`를 입력하고 **Programs** 그룹에서 Program을 선택합니다. 입력기는 구조화된 링크를 삽입하고 멘션된 각 Program이 시작되는지 표시합니다. 설명, 문서, 채팅에서는 Program 그룹이 제공되지 않습니다.
+
 ## 다음 단계
 
 - [댓글](/comments) — 답글, 논의 해결, 알림, 구독을 알아봅니다.

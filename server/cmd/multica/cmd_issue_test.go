@@ -3036,7 +3036,7 @@ func TestResolveAssigneeByIDStrict(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected error for missing entity")
 		}
-		if !strings.Contains(err.Error(), "no member, agent, or squad") {
+		if !strings.Contains(err.Error(), "no member, agent, squad, or program") {
 			t.Errorf("expected not-found error, got: %v", err)
 		}
 	})
@@ -3413,6 +3413,9 @@ func TestIssueSubscriberMutationBody(t *testing.T) {
 					return
 				case "/api/squads":
 					json.NewEncoder(w).Encode([]map[string]any{})
+					return
+				case "/api/programs":
+					json.NewEncoder(w).Encode(map[string]any{"programs": []map[string]any{}})
 					return
 				}
 				gotPath = r.URL.Path

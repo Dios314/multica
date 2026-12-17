@@ -1224,7 +1224,8 @@
       "recent_group": "最近",
       "members_group": "メンバー",
       "agents_group": "エージェント",
-      "squads_group": "スクワッド"
+      "squads_group": "スクワッド",
+      "programs_group": "Program"
     },
     "start_date": {
       "trigger_label": "開始日",
@@ -1721,7 +1722,8 @@
       "member": "メンバー",
       "project_lead": "プロジェクトリード",
       "creator": "タスク作成者",
-      "project_lead_named": "{{name}}（プロジェクトリード）"
+      "project_lead_named": "{{name}}（プロジェクトリード）",
+      "program": "プログラム"
     },
     "settings": {
       "title": "ワークフロー",
@@ -1923,7 +1925,15 @@
       "ref_effect_none": "担当者そのまま · 実行しない",
       "ref_effect_run": "{{name}} · すぐに実行",
       "ref_effect_assign": "{{name}} · 担当者のみ変更",
-      "ref_effect_lead": "{{name}} · プロジェクトごと"
+      "ref_effect_lead": "{{name}} · プロジェクトごと",
+      "effect_program": "プログラム · ステップに入ったときに実行",
+      "group_programs": "プログラム",
+      "program_disabled": "無効",
+      "program_version": "バージョン {{version}}",
+      "program_unavailable": "このプログラムは利用できません。",
+      "program_source_forbidden": "このプログラムのソースは閲覧できません。",
+      "program_preview_note": "保存済みプログラムの読み取り専用プレビューです。",
+      "unknown_handler": "このステップのハンドラー（{{type}}）はここでは対応していないため、保存できません。"
     },
     "columns": {
       "new_status": "新しいステータス…",
@@ -2207,5 +2217,50 @@
     "project_updated": "プロジェクトを更新しました",
     "issue_moved": "イシューを移動しました",
     "issue_updated": "イシューを更新しました"
+  },
+  "programs": {
+    "title": "プログラム",
+    "description": "このワークスペースで実行できる保存済み Bash プログラムと、その実行履歴です。",
+    "create": "新しいプログラム",
+    "search": "プログラムを検索",
+    "include_disabled": "無効なものを含める",
+    "column_name": "名前",
+    "column_version": "バージョン",
+    "column_state": "状態",
+    "column_id": "ID",
+    "column_digest": "ダイジェスト",
+    "version": "v{{version}}",
+    "disabled": "無効",
+    "enabled": "有効",
+    "actions": "プログラムの操作",
+    "open": "開く",
+    "edit": "編集",
+    "disable": "無効にする",
+    "empty": "プログラムはまだありません。",
+    "previous": "前へ",
+    "next": "次へ",
+    "created_toast": "「{{name}}」を作成しました",
+    "updated_toast": "「{{name}}」を保存しました",
+    "disabled_toast": "「{{name}}」を無効にしました",
+    "write_error": "プログラムを保存できませんでした",
+    "write_description": "プログラムは保存されたスクリプトのみを、引数やモデルなしで実行します。",
+    "field_description": "説明",
+    "field_script": "スクリプト",
+    "script_unchanged": "空のままにすると保存済みスクリプトを保持します",
+    "cancel": "キャンセル",
+    "save": "保存",
+    "detail_title": "プログラム",
+    "detail_description": "保存済みプログラムとその実行履歴の読み取り専用の詳細です。",
+    "not_found": "このプログラムは利用できません。",
+    "runs_title": "実行履歴",
+    "runs_empty": "実行履歴はまだありません。",
+    "source_unavailable": "このプログラムのソースは閲覧できません。",
+    "run_cancelled": "キャンセルを要求しました",
+    "cancel_run": "キャンセル",
+    "exitcode": "終了コード",
+    "no_exitcode": "なし",
+    "truncated": "… 省略",
+    "stream_stdout": "標準出力",
+    "stream_stderr": "標準エラー出力"
   }
 }

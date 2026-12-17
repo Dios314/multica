@@ -88,7 +88,9 @@
     "toast_failed": "操作失败",
     "create_will_start": "创建后 {{name}} 会立即开始工作。",
     "create_will_start_squad": "创建后 {{name}} 的队长会评估并开始安排任务。",
-    "create_parked": "已指派——在\"待规划\"状态下不会开始工作。"
+    "create_parked": "已指派——在\"待规划\"状态下不会开始工作。",
+    "create_will_start_program": "创建后会立即运行一次 Program {{name}}。",
+    "create_program_blocked": "该 Program 不会启动：{{reason}}"
   },
   "create_squad": {
     "title": "创建小队",

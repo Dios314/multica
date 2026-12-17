@@ -144,5 +144,22 @@
   },
   "navigation": {
     "open_in_new_tab": "Открыть в новой вкладке"
+  },
+  "program_result": {
+    "program": "Program",
+    "state_succeeded": "Успешно",
+    "state_failed": "Ошибка",
+    "state_cancelled": "Отменено",
+    "state_expired": "Истекло",
+    "state_unknown": "Неизвестное состояние",
+    "exit_code": "Код выхода {{code}}",
+    "exit_none": "Код выхода отсутствует",
+    "exit_unavailable": "Код выхода недоступен",
+    "stdout": "Стандартный вывод",
+    "stderr": "Стандартная ошибка",
+    "stream_empty": "Вывода нет",
+    "stream_unavailable": "Недоступно",
+    "truncated": "Усечено",
+    "body_unavailable": "Не удалось прочитать этот результат."
   }
 }

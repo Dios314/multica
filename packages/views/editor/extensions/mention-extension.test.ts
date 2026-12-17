@@ -25,6 +25,26 @@ function tokenize(src: string) {
 }
 
 describe("mention tokenizer", () => {
+  // A Program mention is the only link form that requests an execution, so it
+  // must serialize to exactly the canonical `mention://program/<uuid>` shape
+  // the server parses, carrying the UUID and never the display name.
+  it("round-trips a Program mention with its stable UUID", () => {
+    const md = renderMarkdown({
+      attrs: {
+        id: "11111111-1111-4111-8111-111111111111",
+        label: "Bash",
+        type: "program",
+      },
+    });
+    expect(md).toBe("[@Bash](mention://program/11111111-1111-4111-8111-111111111111)");
+
+    const token = tokenize(md);
+    expect(token).toBeDefined();
+    expect(token!.attributes.type).toBe("program");
+    expect(token!.attributes.id).toBe("11111111-1111-4111-8111-111111111111");
+    expect(token!.attributes.label).toBe("Bash");
+  });
+
   it("parses a plain mention", () => {
     const token = tokenize("[@Alice](mention://member/aaa-bbb)");
     expect(token).toBeDefined();

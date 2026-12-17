@@ -497,7 +497,7 @@ func (h *Handler) validateHandoffHandlers(ctx context.Context, r *http.Request, 
 // validateHandoffHandlers.
 func (h *Handler) validateHandoffHandler(ctx context.Context, r *http.Request, workspaceID string, s issueworkflow.Step) (int, string) {
 	switch s.Handler.Type {
-	case issueworkflow.HandlerAgent, issueworkflow.HandlerSquad, issueworkflow.HandlerMember:
+	case issueworkflow.HandlerAgent, issueworkflow.HandlerSquad, issueworkflow.HandlerMember, issueworkflow.HandlerProgram:
 		id, err := parseUUIDString(s.Handler.ID)
 		if err != nil {
 			return http.StatusBadRequest, "invalid handler id"
@@ -1420,6 +1420,15 @@ func (h *Handler) PreviewIssueWorkflowBrief(w http.ResponseWriter, r *http.Reque
 					return s.Handler.Type
 				}
 				return h.actorDisplayName(ctx, wsUUID, s.Handler.Type, id)
+			case issueworkflow.HandlerProgram:
+				id, err := parseUUIDString(s.Handler.ID)
+				if err != nil {
+					return s.Handler.Type
+				}
+				if name := h.programDisplayName(ctx, wsUUID, id); name != "" {
+					return name
+				}
+				return "a program"
 			case issueworkflow.HandlerProjectLead:
 				return "the project lead"
 			case issueworkflow.HandlerCreator:

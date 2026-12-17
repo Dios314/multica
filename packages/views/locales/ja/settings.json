@@ -695,7 +695,8 @@
       "channels": "メッセージング",
       "workflows": "ワークフロー",
       "voice_input": "音声入力",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "programs": "プログラム"
     },
     "groups": {
       "personal": "個人",

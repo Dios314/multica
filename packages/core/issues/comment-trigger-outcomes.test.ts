@@ -76,4 +76,19 @@ describe("mentionLabelsByTarget", () => {
     expect(mentionLabelsByTarget("just text").size).toBe(0);
     expect(mentionLabelsByTarget("").size).toBe(0);
   });
+
+  // A Program mention requests one run, so the composer preview signature and
+  // the blocked-chip label must both see it. Dropping it here would debounce a
+  // Program draft into "no mentions" and hide a refused Program's reason.
+  it("maps a Program mention to its label by type and id", () => {
+    const content = "[@Bash](mention://program/11111111-1111-4111-8111-111111111111) run";
+    const labels = mentionLabelsByTarget(content);
+    expect(labels.get("program:11111111-1111-4111-8111-111111111111")).toBe("Bash");
+    expect(
+      blockedTriggerLabel(
+        { target_type: "program", target_id: "11111111-1111-4111-8111-111111111111" },
+        labels,
+      ),
+    ).toBe("Bash");
+  });
 });

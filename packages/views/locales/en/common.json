@@ -144,5 +144,22 @@
   },
   "navigation": {
     "open_in_new_tab": "Open in new tab"
+  },
+  "program_result": {
+    "program": "Program",
+    "state_succeeded": "Succeeded",
+    "state_failed": "Failed",
+    "state_cancelled": "Cancelled",
+    "state_expired": "Expired",
+    "state_unknown": "Unknown state",
+    "exit_code": "Exit code {{code}}",
+    "exit_none": "No exit code",
+    "exit_unavailable": "Exit code unavailable",
+    "stdout": "Standard output",
+    "stderr": "Standard error",
+    "stream_empty": "No output",
+    "stream_unavailable": "Unavailable",
+    "truncated": "Truncated",
+    "body_unavailable": "This result could not be read."
   }
 }

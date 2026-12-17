@@ -145,7 +145,7 @@ func init() {
 						"project_id":  strProp("Filter by project UUID."),
 						"status":      strProp("Comma-separated status keys (e.g. todo,in_progress,in_review)."),
 						"priority":    strProp("Comma-separated priorities (urgent,high,medium,low,none)."),
-						"assignee_id": strProp("Filter by assignee UUID (member, agent, or squad)."),
+						"assignee_id": strProp("Filter by assignee UUID (member, agent, squad, or program)."),
 						"open_only":   boolProp("Only return non-closed issues (default false)."),
 						"limit":       intProp("Page size (default 25, max 50)."),
 						"offset":      intProp("Pagination offset (default 0)."),
@@ -158,7 +158,7 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolGetIssue,
-				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments and bounded comment thread summaries or an expanded thread.",
+				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments and bounded comment thread summaries or an expanded thread (including full authorized Program result comments when expanding thread_id).",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
@@ -226,7 +226,7 @@ func init() {
 			write: true,
 			definition: map[string]any{
 				"name":        toolCreateIssue,
-				"description": "Create a new Multica issue. Assigning an agent or squad (with an active status such as todo) dispatches work to Multica.",
+				"description": "Create a new Multica issue. Assigning an agent or squad (with an active status such as todo) dispatches work; assigning a program (with an approved project local directory) admits a Program Run unless suppress_run is true.",
 				"annotations": writeAnnotations(false),
 				"inputSchema": map[string]any{
 					"type": "object",
@@ -238,8 +238,9 @@ func init() {
 						"priority":        strProp("Priority: urgent, high, medium, low, or none."),
 						"project_id":      strProp("Optional project UUID."),
 						"parent_issue_id": strProp("Optional parent issue UUID."),
-						"assignee_type":   strProp("Assignee kind: member, agent, or squad (required when assignee_id is set)."),
-						"assignee_id":     strProp("Assignee UUID (from list_agents_and_squads or member ID)."),
+						"assignee_type":   strProp("Assignee kind: member, agent, squad, or program (required when assignee_id is set)."),
+						"assignee_id":     strProp("Assignee UUID (from list_agents_and_squads, list_programs, or member ID)."),
+						"suppress_run":    boolProp("Create the issue without starting an agent or program run (default false)."),
 						"due_date":        strProp("Optional due date in YYYY-MM-DD format."),
 					},
 					"required": []string{"title"},
@@ -263,8 +264,9 @@ func init() {
 						"priority":                  strProp("New priority (urgent, high, medium, low, none)."),
 						"project_id":                strProp("Project UUID (pass empty string to clear)."),
 						"parent_issue_id":           strProp("Parent issue UUID (pass empty string to clear)."),
-						"assignee_type":             strProp("Assignee kind: member, agent, or squad (pass empty string to unassign)."),
+						"assignee_type":             strProp("Assignee kind: member, agent, squad, or program (pass empty string to unassign)."),
 						"assignee_id":               strProp("Assignee UUID (pass empty string to unassign)."),
+						"suppress_run":              boolProp("Apply the update without starting an agent or program run (default false)."),
 						"description":               strProp("Full replacement Markdown description (prefer description_edits for partial edits)."),
 						"description_base_revision": intProp("description_revision read from get_issue when replacing description."),
 						"description_edits":         textEditsProp("Targeted find-and-replace edits to apply to the description safely during concurrent editing."),
@@ -279,7 +281,7 @@ func init() {
 			write: true,
 			definition: map[string]any{
 				"name":        toolAddComment,
-				"description": "Post a comment to a Multica issue (top-level or replying in a thread via parent_comment_id). Mentions like [@Name](mention://agent/<id>) can trigger agents.",
+				"description": "Post a comment to a Multica issue (top-level or replying in a thread via parent_comment_id). Structured mentions like [@Name](mention://agent/<id>) trigger agents and [@Name](mention://program/<id>) invoke enabled workspace Programs.",
 				"annotations": writeAnnotations(false),
 				"inputSchema": map[string]any{
 					"type": "object",

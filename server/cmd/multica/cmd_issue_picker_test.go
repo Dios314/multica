@@ -72,6 +72,8 @@ func TestRunIssueCreatePickerAssignee(t *testing.T) {
 					json.NewEncoder(w).Encode([]map[string]any{{"id": explicitID, "name": "explicit-agent"}})
 				case "/api/workspaces/ws-1/members", "/api/squads":
 					json.NewEncoder(w).Encode([]map[string]any{})
+				case "/api/programs":
+					json.NewEncoder(w).Encode(map[string]any{"programs": []map[string]any{}})
 				default:
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 					http.NotFound(w, r)

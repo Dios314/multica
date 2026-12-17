@@ -1283,7 +1283,8 @@
       "recent_group": "Recent",
       "members_group": "Members",
       "agents_group": "Agents",
-      "squads_group": "Squads"
+      "squads_group": "Squads",
+      "programs_group": "Programs"
     },
     "start_date": {
       "trigger_label": "Start date",
@@ -1789,7 +1790,8 @@
       "member": "Member",
       "project_lead": "Project lead",
       "creator": "Issue creator",
-      "project_lead_named": "{{name}} (project lead)"
+      "project_lead_named": "{{name}} (project lead)",
+      "program": "Program"
     },
     "settings": {
       "title": "Workflows",
@@ -2005,7 +2007,15 @@
       "ref_effect_none": "Keeps assignee · no run",
       "ref_effect_run": "{{name}} · runs right away",
       "ref_effect_assign": "{{name}} · changes the assignee only",
-      "ref_effect_lead": "{{name}} · per project"
+      "ref_effect_lead": "{{name}} · per project",
+      "effect_program": "Program · runs when the step is entered",
+      "group_programs": "Programs",
+      "program_disabled": "Disabled",
+      "program_version": "Version {{version}}",
+      "program_unavailable": "This Program is unavailable.",
+      "program_source_forbidden": "You cannot read this Program's source.",
+      "program_preview_note": "Read-only preview of the saved Program.",
+      "unknown_handler": "This step's handler ({{type}}) is not supported here, so it cannot be saved."
     },
     "columns": {
       "new_status": "New status...",
@@ -2302,5 +2312,50 @@
     "project_updated": "Project updated",
     "issue_moved": "Issue moved",
     "issue_updated": "Issue updated"
+  },
+  "programs": {
+    "title": "Programs",
+    "description": "Saved Bash Programs this workspace can run, and the Runs they produced.",
+    "create": "New Program",
+    "search": "Search Programs",
+    "include_disabled": "Include disabled",
+    "column_name": "Name",
+    "column_version": "Version",
+    "column_state": "State",
+    "column_id": "ID",
+    "column_digest": "Digest",
+    "version": "v{{version}}",
+    "disabled": "Disabled",
+    "enabled": "Enabled",
+    "actions": "Program actions",
+    "open": "Open",
+    "edit": "Edit",
+    "disable": "Disable",
+    "empty": "No Programs yet.",
+    "previous": "Previous",
+    "next": "Next",
+    "created_toast": "Created “{{name}}”",
+    "updated_toast": "Saved “{{name}}”",
+    "disabled_toast": "Disabled “{{name}}”",
+    "write_error": "The Program could not be saved",
+    "write_description": "A Program runs only its saved script, with no arguments and no model.",
+    "field_description": "Description",
+    "field_script": "Script",
+    "script_unchanged": "Leave empty to keep the saved script",
+    "cancel": "Cancel",
+    "save": "Save",
+    "detail_title": "Program",
+    "detail_description": "Read-only detail of the saved Program and its Runs.",
+    "not_found": "This Program is unavailable.",
+    "runs_title": "Runs",
+    "runs_empty": "No Runs yet.",
+    "source_unavailable": "You cannot read this Program's source.",
+    "run_cancelled": "Cancellation requested",
+    "cancel_run": "Cancel",
+    "exitcode": "Exit code",
+    "no_exitcode": "none",
+    "truncated": "... truncated",
+    "stream_stdout": "Standard output",
+    "stream_stderr": "Standard error"
   }
 }

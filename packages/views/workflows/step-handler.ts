@@ -38,6 +38,10 @@ export function useStepHandlerLabel(
         case "squad":
         case "member":
           return id ? getActorName(type, id) : t(($) => $.workflows.handler[type]);
+        case "program":
+          // The handler picker names the Program it selected; a label here
+          // stays generic so a caller needs no Program directory of its own.
+          return t(($) => $.workflows.handler.program);
         case "project_lead":
           return project?.lead_type && project.lead_id
             ? t(($) => $.workflows.handler.project_lead_named, {

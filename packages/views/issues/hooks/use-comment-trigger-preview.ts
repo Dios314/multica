@@ -7,13 +7,15 @@ import { issueKeys } from "@multica/core/issues/queries";
 import { parseMentions } from "@multica/core/issues/comment-trigger-outcomes";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
-import type { CommentTriggerPreviewAgent, CommentTriggerOutcome } from "@multica/core/types";
+import type { CommentTriggerPreviewAgent, CommentTriggerPreviewProgram, CommentTriggerOutcome } from "@multica/core/types";
 
 const COMMENT_TRIGGER_PREVIEW_DEBOUNCE_MS = 300;
 const NOTE_COMMAND_RE = /^\/note(?:$|\s)/i;
 
 export interface UseCommentTriggerPreviewResult {
   agents: CommentTriggerPreviewAgent[];
+  // Explicit @program mentions that WILL run once if posted as-is.
+  programs: CommentTriggerPreviewProgram[];
   // Explicit @agent / @squad mentions that will NOT trigger if posted as-is
   // (MUL-4525 §2), so the composer can warn before sending.
   blocked: CommentTriggerOutcome[];
@@ -133,11 +135,12 @@ export function useCommentTriggerPreview({
   // Loading and errors intentionally surface as "no agents": the preview is
   // an enhancement, and the composer renders nothing for an empty list.
   if (signature === "empty" || debouncedSignature === "empty") {
-    return { agents: [], blocked: [], hasAllMembersMention, isCurrent: signature === "empty" };
+    return { agents: [], programs: [], blocked: [], hasAllMembersMention, isCurrent: signature === "empty" };
   }
 
   return {
     agents: previewQuery.data?.agents ?? [],
+    programs: previewQuery.data?.programs ?? [],
     blocked: previewQuery.data?.blocked ?? [],
     hasAllMembersMention,
     isCurrent: signature === debouncedSignature && previewQuery.isSuccess && !previewQuery.isPlaceholderData,

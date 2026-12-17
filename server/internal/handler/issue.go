@@ -127,6 +127,9 @@ type IssueResponse struct {
 	// RunOutcome is set only on the response to the caller's own update
 	// (#10845); see IssueRunOutcome.
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
+	// ProgramRunID is set additively on Issue create/update responses when an
+	// effective Program assignment admits a durable Program Run.
+	ProgramRunID *string `json:"program_run_id,omitempty"`
 	// PinnedComments is detail-only and opt-in: GetIssue fills it when asked
 	// with ?include=pinned_comments, so `multica issue get` needs no second
 	// request (MUL-11318). Omitted when not asked for or when loading failed;
@@ -294,10 +297,15 @@ func (h *Handler) runWithIssueStatusGuard(ctx context.Context, workspaceID pgtyp
 	return tx.Commit(ctx)
 }
 
+// issueAfterWriteHook runs inside an Issue update transaction after the locked
+// row is written and before commit (e.g. fencing superseded Program runs and
+// atomically admitting a new Program assignment Run).
+type issueAfterWriteHook func(ctx context.Context, qtx *db.Queries, prev, updated db.Issue) error
+
 // updateIssueWithStatusGuard writes params under the status-archive guard,
 // leaving fields rawFields does not name as the locked row has them. It returns
 // the written issue and the row it replaced.
-func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pgtype.UUID, statusKey string, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool) (db.Issue, db.Issue, error) {
+func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pgtype.UUID, statusKey string, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool, afterWrite issueAfterWriteHook) (db.Issue, db.Issue, error) {
 	var issue, current db.Issue
 	var cancelledWakeups []db.AgentTaskQueue
 	err := h.runWithIssueStatusGuard(ctx, workspaceID, statusKey, func(q *db.Queries) error {
@@ -312,7 +320,13 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 			return innerErr
 		}
 		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
-		return innerErr
+		if innerErr != nil {
+			return innerErr
+		}
+		if afterWrite != nil {
+			return afterWrite(ctx, q, current, issue)
+		}
+		return nil
 	})
 	if err != nil {
 		return issue, current, err
@@ -3420,6 +3434,7 @@ type CreateIssueRequest struct {
 
 	AllowDuplicate         bool `json:"allow_duplicate,omitempty"`
 	PRAutoCompleteDisabled bool `json:"pr_auto_complete_disabled,omitempty"`
+	SuppressRun            bool `json:"suppress_run,omitempty"`
 }
 
 // CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
@@ -3677,6 +3692,15 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAssigneeCanAccessProject(w, r, wsUUID, assigneeType, assigneeID, workflowProjectID) {
 		return
 	}
+	if assigneeType.Valid && assigneeType.String == "program" {
+		if _, _, _, err := h.validateProgramExecutionReadiness(r.Context(), h.Queries, r, workspaceID, workflowProjectID, assigneeID); err != nil {
+			if writeProgramHTTPErr(w, err) {
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to validate program assignment")
+			return
+		}
+	}
 	createWorkflow, createWorkflowProject, err := issueworkflow.ForProject(r.Context(), h.Queries, wsUUID, workflowProjectID)
 	if err != nil {
 		slog.Error("create issue: resolve project workflow", append(logger.RequestAttrs(r), "error", err)...)
@@ -3851,6 +3875,35 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if !h.validateBlockerVisibility(w, r, wsUUID, blockerIDs) {
 		return
 	}
+	var createdProgramOutcome *IssueRunOutcome
+	var createdProgramRunID *string
+	var afterCreateInTx func(ctx context.Context, qtx *db.Queries, issue db.Issue) error
+	if assigneeType.Valid && assigneeType.String == "program" {
+		afterCreateInTx = func(ctx context.Context, qtx *db.Queries, issue db.Issue) error {
+			if !issue.AssigneeType.Valid || issue.AssigneeType.String != "program" {
+				return nil
+			}
+			if req.SuppressRun {
+				if _, _, _, err := h.validateProgramExecutionReadiness(ctx, qtx, r, workspaceID, issue.ProjectID, issue.AssigneeID); err != nil {
+					return err
+				}
+				createdProgramOutcome = &IssueRunOutcome{
+					TargetType: "program",
+					TargetID:   uuidToString(issue.AssigneeID),
+					Status:     DispatchDeferred,
+					ReasonCode: ReasonRunSuppressed,
+				}
+				return nil
+			}
+			run, replayed, err := h.admitIssueProgramAssignmentInTx(ctx, qtx, r, issue)
+			if err != nil {
+				return err
+			}
+			createdProgramOutcome = programAdmissionOutcome(issue.AssigneeID, run, replayed, nil)
+			createdProgramRunID = uuidToPtr(run.ID)
+			return nil
+		}
+	}
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		BlockedBy:              blockerIDs,
 		WorkspaceID:            wsUUID,
@@ -3878,6 +3931,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		ActorID:          actualCreatorID,
 		AnalyticsAgentID: analyticsAgentID,
 		Platform:         func() string { p, _, _ := middleware.ClientMetadataFromContext(r.Context()); return p }(),
+		AfterCreateInTx:  afterCreateInTx,
 		BroadcastPayload: func(issue db.Issue, atts []db.Attachment, labels []db.IssueLabel) map[string]any {
 			payload := issueToResponse(issue, prefix)
 			// The event other tabs receive must carry the category too — filling
@@ -3941,6 +3995,9 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	if writeIssueNumberCollision(w, err) {
 		return
 	}
+	if writeProgramHTTPErr(w, err) {
+		return
+	}
 	if err != nil {
 		slog.Warn("create issue failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", workspaceID)...)
 		writeError(w, http.StatusInternalServerError, "failed to create issue")
@@ -3960,6 +4017,10 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	resp.Labels = &labelResponses
 	if req.PRAutoCompleteDisabled {
 		h.recordPRAutoCompleteActivity(r.Context(), issue, creatorType, actualCreatorID, true)
+	}
+	if createdProgramOutcome != nil {
+		resp.RunOutcome = createdProgramOutcome
+		resp.ProgramRunID = createdProgramRunID
 	}
 	writeJSON(w, http.StatusCreated, CreateIssueResponse{IssueResponse: resp, PRAutoCompleteDisabled: req.PRAutoCompleteDisabled})
 }
@@ -4113,7 +4174,7 @@ var errIssueFieldConflict = errors.New("issue text field conflict")
 // session that could merge it.
 var errIssueDescriptionRevisionConflict = errors.New("issue description revision conflict")
 
-func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, blockers *issueBlockerEdit, titleBase, descriptionBase *string, descriptionBaseRevision *int64, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool) (db.Issue, db.Issue, bool, error) {
+func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.UUID, params db.UpdateIssueParams, rawFields map[string]json.RawMessage, blockers *issueBlockerEdit, titleBase, descriptionBase *string, descriptionBaseRevision *int64, attachmentIDs []pgtype.UUID, statusKey string, workflowAssignee bool, afterWrite issueAfterWriteHook) (db.Issue, db.Issue, bool, error) {
 	if h.TxStarter == nil {
 		return db.Issue{}, db.Issue{}, false, errors.New("atomic issue update requires transaction starter")
 	}
@@ -4279,6 +4340,11 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			if err != nil {
 				return db.Issue{}, current, false, fmt.Errorf("reload issue after attachment link: %w", err)
 			}
+		}
+	}
+	if afterWrite != nil {
+		if err := afterWrite(ctx, qtx, current, issue); err != nil {
+			return db.Issue{}, current, false, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -4565,15 +4631,28 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		// A project move remapped the status; guard the key actually written.
 		statusKeyForGuard = params.Status.String
 	}
-	if touchedType || touchedID || handoff != nil {
+	if touchedType || touchedID || (handoff != nil && !workflowHandoffIsProgram(handoff)) {
 		if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, params.AssigneeType, params.AssigneeID); status != 0 {
 			writeError(w, status, msg)
 			return
 		}
 	}
-	if _, projectTouched := rawFields["project_id"]; touchedType || touchedID || handoff != nil || projectTouched {
+	_, projectTouched := rawFields["project_id"]
+	if touchedType || touchedID || handoff != nil || projectTouched {
 		if !h.requireAssigneeCanAccessProject(w, r, prevIssue.WorkspaceID, params.AssigneeType, params.AssigneeID, params.ProjectID) {
 			return
+		}
+	}
+	if params.AssigneeType.Valid && params.AssigneeType.String == "program" && (touchedType || touchedID) {
+		pairWillChange := prevIssue.AssigneeType.String != params.AssigneeType.String || prevIssue.AssigneeID != params.AssigneeID
+		if pairWillChange {
+			if _, _, _, err := h.validateProgramExecutionReadiness(r.Context(), h.Queries, r, workspaceID, params.ProjectID, params.AssigneeID); err != nil {
+				if writeProgramHTTPErr(w, err) {
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "failed to validate program assignment")
+				return
+			}
 		}
 	}
 
@@ -4614,24 +4693,30 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// The agent this write hands the issue to gets the change as its own run,
 	// not also through its event wakeups.
 	writeCtx := withWakeupHandedTo(r.Context(), h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
+	updateActorType, updateActorID := h.resolveActor(r, userID, workspaceID)
+	var updateProgram programWriteOutcome
+	programAfterWrite := h.programIssueAfterWrite(r, handoff, updateActorType, updateActorID, req.SuppressRun, &updateProgram)
 	var issue db.Issue
 	attachmentsChanged := false
 	if req.Description != nil || req.TitleBase != nil || req.DescriptionBase != nil || len(attachmentIDs) > 0 || issueBlockerGraphTouched(rawFields) {
 		var lockedPrev db.Issue
 		issue, lockedPrev, attachmentsChanged, err = h.updateIssueAtomically(
-			writeCtx, prevIssue.WorkspaceID, params, rawFields, &blockers, req.TitleBase, req.DescriptionBase, req.DescriptionBaseRevision, attachmentIDs, statusKeyForGuard, handoff != nil,
+			writeCtx, prevIssue.WorkspaceID, params, rawFields, &blockers, req.TitleBase, req.DescriptionBase, req.DescriptionBaseRevision, attachmentIDs, statusKeyForGuard, handoff != nil, programAfterWrite,
 		)
 		if lockedPrev.ID.Valid {
 			prevIssue = lockedPrev
 		}
 	} else {
 		var lockedPrev db.Issue
-		issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, prevIssue.WorkspaceID, statusKeyForGuard, params, rawFields, handoff != nil)
+		issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, prevIssue.WorkspaceID, statusKeyForGuard, params, rawFields, handoff != nil, programAfterWrite)
 		if lockedPrev.ID.Valid {
 			prevIssue = lockedPrev
 		}
 	}
 	if err != nil {
+		if writeProgramHTTPErr(w, err) {
+			return
+		}
 		if writeIssueBlockerError(w, err) {
 			return
 		}
@@ -4801,7 +4886,15 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if handoff != nil && req.StopPreviousAssigneeRuns {
 		h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 	}
-	resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
+	if updateProgram.FencedCount > 0 {
+		h.publishPendingProgramResultsBestEffort(r.Context())
+	}
+	if updateProgram.Outcome != nil {
+		resp.RunOutcome = updateProgram.Outcome
+		resp.ProgramRunID = updateProgram.RunID
+	} else {
+		resp.RunOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.SuppressRun, actorType, actorID, workspaceID, handoffNote)
+	}
 	if handoff != nil {
 		h.followHandoffStep(r.Context(), prevIssue, issue)
 	}
@@ -4912,8 +5005,27 @@ func (h *Handler) validateAssigneePair(ctx context.Context, r *http.Request, wor
 			return http.StatusForbidden, "you do not have permission to assign work to this squad"
 		}
 		return 0, ""
+	case "program":
+		caller, callerErr := h.resolveProgramCallerFromRequest(ctx, h.Queries, r, workspaceID)
+		if callerErr != nil {
+			var pe *programHTTPError
+			if errors.As(callerErr, &pe) {
+				return pe.status, pe.message
+			}
+			return http.StatusForbidden, "you do not have permission to assign work to a Program"
+		}
+		program, err := h.Queries.GetProgramInWorkspace(ctx, db.GetProgramInWorkspaceParams{
+			ID: assigneeID, WorkspaceID: caller.wsUUID,
+		})
+		if err != nil {
+			return http.StatusNotFound, "program not found"
+		}
+		if program.DisabledAt.Valid {
+			return http.StatusConflict, "cannot assign to a disabled Program"
+		}
+		return 0, ""
 	default:
-		return http.StatusBadRequest, "assignee_type must be 'member', 'agent', or 'squad'"
+		return http.StatusBadRequest, "assignee_type must be 'member', 'agent', 'squad', or 'program'"
 	}
 }
 
@@ -5144,6 +5256,16 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 		}
 		if err := qtx.DeleteIssue(ctx, db.DeleteIssueParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
 			return issueDeleteResult{}, fmt.Errorf("delete issue: %w", err)
+		}
+		deleteActor, _ := ctx.Value(wakeupActorKey{}).(wakeupActor)
+		deleteActorUUID, _ := util.ParseUUID(deleteActor.id)
+		if _, err := qtx.CancelProgramRunsForDeletedIssue(ctx, db.CancelProgramRunsForDeletedIssueParams{
+			WorkspaceID:          issue.WorkspaceID,
+			IssueID:              issue.ID,
+			CancelledByActorType: pgtype.Text{String: deleteActor.kind, Valid: deleteActor.kind != ""},
+			CancelledByActorID:   deleteActorUUID,
+		}); err != nil {
+			return issueDeleteResult{}, fmt.Errorf("cancel program runs for deleted issue: %w", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -5549,10 +5671,24 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if params.Status.Valid {
 				issueStatusGuard = params.Status.String
 			}
-			if batchTouchedType || batchTouchedID || handoff != nil {
+			if batchTouchedType || batchTouchedID || (handoff != nil && !workflowHandoffIsProgram(handoff)) {
 				if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, params.AssigneeType, params.AssigneeID); status != 0 {
 					skip(issueID, identifier, "assignee_not_allowed", msg)
 					continue
+				}
+			}
+			if params.AssigneeType.Valid && params.AssigneeType.String == "program" && (batchTouchedType || batchTouchedID) {
+				pairWillChange := prevIssue.AssigneeType.String != params.AssigneeType.String || prevIssue.AssigneeID != params.AssigneeID
+				if pairWillChange {
+					if _, _, _, err := h.validateProgramExecutionReadiness(r.Context(), h.Queries, r, workspaceID, params.ProjectID, params.AssigneeID); err != nil {
+						var pe *programHTTPError
+						if errors.As(err, &pe) {
+							skip(issueID, identifier, pe.code, pe.message)
+						} else {
+							skip(issueID, identifier, "program_not_allowed", "failed to validate program assignment")
+						}
+						continue
+					}
 				}
 			}
 		}
@@ -5566,6 +5702,12 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		if hasFieldUpdate {
 			writeCtx = withWakeupHandedTo(writeCtx, h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
 		}
+		batchActorType, batchActorID := h.resolveActor(r, userID, workspaceID)
+		var batchProgram programWriteOutcome
+		var batchProgramAfterWrite issueAfterWriteHook
+		if hasFieldUpdate {
+			batchProgramAfterWrite = h.programIssueAfterWrite(r, handoff, batchActorType, batchActorID, req.Updates.SuppressRun, &batchProgram)
+		}
 		var issue db.Issue
 		labelsChanged, propertiesChanged := false, false
 		var batchAddedLabels, batchRemovedLabels []db.IssueLabel
@@ -5578,14 +5720,14 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			// legacy single-update clients that omit description_base.
 			var lockedPrev db.Issue
 			issue, lockedPrev, _, err = h.updateIssueAtomically(
-				writeCtx, prevIssue.WorkspaceID, params, rawUpdates, &itemBlockers, nil, nil, nil, nil, issueStatusGuard, handoff != nil,
+				writeCtx, prevIssue.WorkspaceID, params, rawUpdates, &itemBlockers, nil, nil, nil, nil, issueStatusGuard, handoff != nil, batchProgramAfterWrite,
 			)
 			if err == nil {
 				prevIssue = lockedPrev
 			}
 		case labelPlan == nil && propertyPlan == nil:
 			var lockedPrev db.Issue
-			issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, wsUUID, issueStatusGuard, params, rawUpdates, handoff != nil)
+			issue, lockedPrev, err = h.updateIssueWithStatusGuard(writeCtx, wsUUID, issueStatusGuard, params, rawUpdates, handoff != nil, batchProgramAfterWrite)
 			if err == nil {
 				prevIssue = lockedPrev
 			}
@@ -5597,7 +5739,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				issueStatusGuard = ""
 			}
 			var written batchIssueWrite
-			written, err = h.writeBatchIssue(writeCtx, wsUUID, prevIssue, fieldParams, rawUpdates, handoff != nil, issueStatusGuard, labelPlan, propertyPlan)
+			written, err = h.writeBatchIssue(writeCtx, wsUUID, prevIssue, fieldParams, rawUpdates, handoff != nil, issueStatusGuard, labelPlan, propertyPlan, batchProgramAfterWrite)
 			if err == nil {
 				prevIssue = written.prev
 			}
@@ -5605,6 +5747,11 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			batchAddedLabels, batchRemovedLabels, batchPropertyChanges = written.addedLabels, written.removedLabels, written.propertyChanges
 		}
 		if err != nil {
+			var pe *programHTTPError
+			if errors.As(err, &pe) {
+				skip(issueID, identifier, pe.code, pe.message)
+				continue
+			}
 			if message, ok := issueBlockerConflict(err); ok {
 				skip(issueID, identifier, "blocker_conflict", message)
 				continue
@@ -5715,7 +5862,14 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if handoff != nil && req.Updates.StopPreviousAssigneeRuns {
 				h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
 			}
-			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, workspaceID, batchHandoffNote)
+			if batchProgram.FencedCount > 0 {
+				h.publishPendingProgramResultsBestEffort(r.Context())
+			}
+			if batchProgram.Outcome != nil {
+				runOutcome = batchProgram.Outcome
+			} else {
+				runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, workspaceID, batchHandoffNote)
+			}
 			if handoff != nil {
 				h.followHandoffStep(r.Context(), prevIssue, issue)
 			}
@@ -5769,7 +5923,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		if issue.Revision == prevIssue.Revision {
 			outcome = batchOutcomeUnchanged
 		}
-		results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: outcome, RunOutcome: runOutcome})
+		results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: outcome, RunOutcome: runOutcome, ProgramRunID: batchProgram.RunID})
 		updated++
 	}
 

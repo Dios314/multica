@@ -1,0 +1,52 @@
+---
+title: Programs
+description: Manage the workspace's saved Bash Programs and read the Runs they produced.
+---
+
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+A Program is a saved Bash script a workspace can run again and again. It takes no arguments, uses no model, and runs only in a directory its daemon owner authorized.
+
+## Manage Programs
+
+Open **Settings → Programs** in the web or desktop app.
+
+<Steps>
+<Step>
+
+Search by name, and include disabled Programs when you need to see them. Each row shows the Program's stable ID, its current version and whether it is disabled.
+
+</Step>
+<Step>
+
+Open a Program to see its metadata, current version, digest and Run history. A manager sees the saved script as read-only text; a member who may not read the source sees the metadata without it.
+
+</Step>
+<Step>
+
+Create a Program with a name and a script, or edit its name, description and script. Each saved script becomes a new immutable version; the Program keeps its ID.
+
+</Step>
+<Step>
+
+Disable a Program to stop new work from it. Queued work cannot start, running work is fenced, and earlier results stay readable.
+
+</Step>
+</Steps>
+
+Nothing is written optimistically: a Program, a version and a Run exist only once the server says so, and a stale edit is refused with the server's own message.
+
+## Read Runs
+
+A Program's Run history lists each Run's ID, state, pinned version, origin and timestamps. Opening a Run shows `stdout`, `stderr` and the exit code as literal text, with truncation marked when output was cut. A Run that ended without a normal exit has no exit code. A queued or running Run can be cancelled from the same view.
+
+Runs and results you are not authorized to read are absent, not hidden behind an error.
+
+## The same Program everywhere
+
+A Program created or changed through the API, the CLI (`multica program`) or the public MCP tools is the same Program this page manages. The ID, version, revision, state and result are identical on every surface.
+
+## Related guides
+
+- [Workflows](/workflows) — hand a workflow step to a saved Program.
+- [CLI](/cli) — manage Programs from the command line.

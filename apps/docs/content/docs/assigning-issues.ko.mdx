@@ -101,6 +101,10 @@ multica issue assign MUL-42 --unassign
 
 할당이나 상태 변경으로 실행이 시작되지 않으면(예: 태스크가 `backlog`에 있거나 에이전트에 런타임이 없는 경우) 명령이 그 이유를 stderr에 출력합니다. `--no-start`를 전달한 경우에는 이 플래그가 변경으로 인해 원래 시작되었을 실행(예: 에이전트가 담당하는 워크플로 단계로의 인계)을 실제로 억제했을 때만 stderr에 안내를 출력하며, 그 외 시작되지 않는 결과는 출력하지 않습니다. `issue batch update`는 이유 열에 같은 설명을 표시합니다.
 
+## Program 할당
+
+워크스페이스에서 활성화된 Bash **Program**을 담당자로 지정할 수도 있습니다(`assignee_type: "program"`, `assignee_id: "<program-uuid>"`; CLI에서는 `--to program:<uuid>` 또는 `--to-id <uuid>`). Program으로의 유효한 할당 변경마다 AI 모델을 호출하지 않고 프로젝트의 단일 승인된 로컬 디렉터리에서 Program 실행 1건이 생성됩니다. 담당자를 변경하거나 해제하면 이전 세대의 대기 실행이 차단되며, 종료된 각 실행은 `{"stdout","stderr","exitcode"}` 본문과 별도의 `program_id`, `run_id`를 포함한 읽기 전용 결과 댓글 1건을 게시합니다. 웹 및 데스크톱 앱에서는 담당자 선택기의 **Programs** 그룹에서 Program을 선택합니다. 선택기는 같은 이름의 멤버나 에이전트가 아니라 Program의 UUID를 전송하며, 활성화된 Program만 표시합니다.
+
 ## 다음 단계
 
 - [댓글에서 에이전트 @멘션하기](/mentioning-agents) — 담당자를 바꾸지 않고 새 문제를 처리합니다.

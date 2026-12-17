@@ -81,6 +81,10 @@ export function buildActorNameResolver(directories: {
     if (type === "member") return memberNames.get(id) ?? "Unknown";
     if (type === "agent") return agentNames.get(id) ?? "Unknown Agent";
     if (type === "squad") return squadNames.get(id) ?? "Unknown Squad";
+    // A Program is a workspace executor, not a person. Until a surface that
+    // knows the Program directory resolves its name, say what kind of actor it
+    // is rather than borrowing another actor's label.
+    if (type === "program") return "Program";
     // An event-triggered hook writes as the installation itself: there is no
     // person behind it, and borrowing the last member who touched the issue
     // would be a lie the audit trail cannot undo. An id that no longer

@@ -111,6 +111,7 @@
   "mention": {
     "group_users": "멤버",
     "group_agents": "에이전트",
+    "group_programs": "Program",
     "group_recent_mentions": "최근",
     "group_issues": "태스크",
     "group_projects": "프로젝트",
@@ -118,6 +119,7 @@
     "all_members": "모든 멤버",
     "agent_badge": "에이전트",
     "squad_badge": "스쿼드",
+    "program_badge": "Program",
     "searching": "검색 중...",
     "no_results": "결과 없음",
     "group_current": "현재 페이지",

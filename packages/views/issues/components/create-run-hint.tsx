@@ -5,6 +5,7 @@ import type { IssueAssigneeType, IssueStatus } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useT } from "../../i18n";
+import { blockedReasonLabel } from "../blocked-trigger-copy";
 import { useIssueTriggerPreview } from "../hooks/use-issue-trigger-preview";
 
 /**
@@ -21,30 +22,40 @@ export function CreateRunHint({
   assigneeType,
   assigneeId,
   status,
+  projectId,
   className,
 }: {
   assigneeType?: IssueAssigneeType;
   assigneeId?: string;
   status: IssueStatus;
+  /** Project the new issue will belong to — Program admission depends on it. */
+  projectId?: string | null;
   className?: string;
 }) {
   const { t } = useT("modals");
+  const { t: issuesT } = useT("issues");
   const { getActorName } = useActorName();
+  const isProgram = assigneeType === "program";
   const isAgentLike = assigneeType === "agent" || assigneeType === "squad";
   const preview = useIssueTriggerPreview({
     isCreate: true,
+    projectId,
     assigneeType: assigneeType ?? null,
     assigneeId: assigneeId ?? null,
     status,
-    enabled: isAgentLike && !!assigneeId,
+    enabled: (isAgentLike || isProgram) && !!assigneeId,
   });
 
   // Reveal only after the predicate resolves so the band animates to the final
   // copy instead of flashing "parked" before the run preview lands.
-  const ready = isAgentLike && !!assigneeId && !preview.isLoading;
+  const ready = (isAgentLike || isProgram) && !!assigneeId && !preview.isLoading;
   const willStart = preview.totalCount > 0;
   const isSquad = assigneeType === "squad";
   const triggerAgentId = preview.triggers[0]?.agent_id ?? assigneeId;
+  const programBlocked = isProgram
+    ? preview.blocked.find((item) => item.target_type === "program")
+    : undefined;
+  const programName = preview.programs[0]?.name;
 
   // Avatar + copy mirror the flow. A squad doesn't "work" — its leader
   // evaluates and delegates — so the squad path keeps the squad as the subject
@@ -53,7 +64,21 @@ export function CreateRunHint({
   let avatarType: string;
   let avatarId: string | undefined;
   let text: string;
-  if (!willStart) {
+  if (isProgram) {
+    // A Program either starts exactly one run or is refused — never "parked".
+    // A refused verdict names no target detail beyond the reason code, and an
+    // older server that returns no Program verdict at all reads as unknown
+    // rather than as a start.
+    avatarType = "program";
+    avatarId = assigneeId;
+    text = willStart
+      ? t(($) => $.run_confirm.create_will_start_program, {
+          name: programName || getActorName("program", assigneeId ?? ""),
+        })
+      : t(($) => $.run_confirm.create_program_blocked, {
+          reason: blockedReasonLabel(programBlocked?.reason_code ?? "", issuesT),
+        });
+  } else if (!willStart) {
     avatarType = assigneeType ?? "agent";
     avatarId = assigneeId;
     text = t(($) => $.run_confirm.create_parked);

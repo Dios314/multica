@@ -111,6 +111,7 @@
   "mention": {
     "group_users": "成员",
     "group_agents": "智能体",
+    "group_programs": "Program",
     "group_recent_mentions": "最近",
     "group_issues": "任务",
     "group_projects": "项目",
@@ -118,6 +119,7 @@
     "all_members": "所有成员",
     "agent_badge": "智能体",
     "squad_badge": "小队",
+    "program_badge": "Program",
     "searching": "搜索中...",
     "no_results": "无结果",
     "group_current": "当前页面",

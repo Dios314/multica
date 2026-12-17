@@ -1400,7 +1400,8 @@
       "recent_group": "Недавние",
       "members_group": "Участники",
       "agents_group": "Агенты",
-      "squads_group": "Команды"
+      "squads_group": "Команды",
+      "programs_group": "Program"
     },
     "start_date": {
       "trigger_label": "Дата начала",
@@ -1924,7 +1925,8 @@
       "member": "Участник",
       "project_lead": "Руководитель проекта",
       "creator": "Автор задачи",
-      "project_lead_named": "{{name}} (руководитель проекта)"
+      "project_lead_named": "{{name}} (руководитель проекта)",
+      "program": "Программа"
     },
     "settings": {
       "title": "Рабочие процессы",
@@ -2168,7 +2170,15 @@
       "ref_effect_none": "Исполнитель тот же · без запуска",
       "ref_effect_run": "{{name}} · запуск сразу",
       "ref_effect_assign": "{{name}} · меняется только исполнитель",
-      "ref_effect_lead": "{{name}} · по проекту"
+      "ref_effect_lead": "{{name}} · по проекту",
+      "effect_program": "Программа · запускается при входе в шаг",
+      "group_programs": "Программы",
+      "program_disabled": "Отключена",
+      "program_version": "Версия {{version}}",
+      "program_unavailable": "Эта программа недоступна.",
+      "program_source_forbidden": "Вы не можете читать исходный код этой программы.",
+      "program_preview_note": "Предпросмотр сохранённой программы только для чтения.",
+      "unknown_handler": "Обработчик этого шага ({{type}}) здесь не поддерживается, поэтому его нельзя сохранить."
     },
     "columns": {
       "new_status": "Новый статус…",
@@ -2498,5 +2508,50 @@
     "project_updated": "Проект обновлён",
     "issue_moved": "Задача перемещена",
     "issue_updated": "Задача обновлена"
+  },
+  "programs": {
+    "title": "Программы",
+    "description": "Сохранённые Bash-программы, которые может запускать это рабочее пространство, и их запуски.",
+    "create": "Новая программа",
+    "search": "Поиск программ",
+    "include_disabled": "Показывать отключённые",
+    "column_name": "Название",
+    "column_version": "Версия",
+    "column_state": "Состояние",
+    "column_id": "ID",
+    "column_digest": "Дайджест",
+    "version": "v{{version}}",
+    "disabled": "Отключена",
+    "enabled": "Включена",
+    "actions": "Действия с программой",
+    "open": "Открыть",
+    "edit": "Изменить",
+    "disable": "Отключить",
+    "empty": "Программ пока нет.",
+    "previous": "Назад",
+    "next": "Далее",
+    "created_toast": "«{{name}}» создана",
+    "updated_toast": "«{{name}}» сохранена",
+    "disabled_toast": "«{{name}}» отключена",
+    "write_error": "Не удалось сохранить программу",
+    "write_description": "Программа запускает только сохранённый скрипт, без аргументов и без модели.",
+    "field_description": "Описание",
+    "field_script": "Скрипт",
+    "script_unchanged": "Оставьте пустым, чтобы сохранить текущий скрипт",
+    "cancel": "Отмена",
+    "save": "Сохранить",
+    "detail_title": "Программа",
+    "detail_description": "Предпросмотр сохранённой программы и её запусков только для чтения.",
+    "not_found": "Эта программа недоступна.",
+    "runs_title": "Запуски",
+    "runs_empty": "Запусков пока нет.",
+    "source_unavailable": "Вы не можете читать исходный код этой программы.",
+    "run_cancelled": "Запрошена отмена",
+    "cancel_run": "Отменить",
+    "exitcode": "Код выхода",
+    "no_exitcode": "нет",
+    "truncated": "… усечено",
+    "stream_stdout": "Стандартный вывод",
+    "stream_stderr": "Стандартная ошибка"
   }
 }

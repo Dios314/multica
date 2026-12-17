@@ -180,3 +180,27 @@ func reportBlockedMentions(w io.Writer, steerTargets []steerTarget, result map[s
 		fmt.Fprintf(w, "Mention not triggered: %s %s was blocked (%s).\n", targetType, targetID, strVal(outcome, "reason_code"))
 	}
 }
+
+// reportProgramCommentOutcomes prints accepted/coalesced Program mention outcomes
+// returned in trigger_outcomes on comment create or update. Blocked Program
+// mentions are reported by reportBlockedMentions.
+func reportProgramCommentOutcomes(w io.Writer, result map[string]any) {
+	outcomes, _ := result["trigger_outcomes"].([]any)
+	for _, raw := range outcomes {
+		outcome, ok := raw.(map[string]any)
+		if !ok || strVal(outcome, "target_type") != "program" {
+			continue
+		}
+		status := strVal(outcome, "status")
+		if status == "" || status == "blocked" {
+			continue
+		}
+		targetID := strVal(outcome, "target_id")
+		runID := strVal(outcome, "program_run_id")
+		if runID != "" {
+			fmt.Fprintf(w, "Program run %s: %s (program %s).\n", status, runID, targetID)
+		} else {
+			fmt.Fprintf(w, "Program mention %s (program %s).\n", status, targetID)
+		}
+	}
+}

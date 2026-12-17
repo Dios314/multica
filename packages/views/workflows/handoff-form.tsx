@@ -10,6 +10,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { routesByInstructions, useSetWorkflowHandoff, workflowNextStatus } from "@multica/core/issue-workflows";
 import { projectListOptions } from "@multica/core/projects/queries";
+import { useProgram, usePrograms } from "@multica/core/programs";
 import { agentListOptions, memberListOptions, squadListOptions } from "@multica/core/workspace/queries";
 import type { IssueWorkflow, IssueWorkflowStep, Project } from "@multica/core/types";
 import { AnimatedHeight } from "@multica/ui/components/ui/animated-height";
@@ -49,6 +50,11 @@ type SavedHandoffFields = "handler" | "instructions" | "next_status_key" | "back
  * no next or back status.
  */
 export function savedHandoff<T extends Pick<IssueWorkflowStep, SavedHandoffFields>>(step: T): T {
+  if (step.handler.type === "program") {
+    // A Program step stores no executable text of its own: its next and
+    // send-back statuses stay as configured, and the Run's exit code decides.
+    return { ...step, instructions: "", route_by_instructions: undefined };
+  }
   if (!runsAgent(step.handler)) {
     return { ...step, instructions: "", next_status_key: undefined, back_status_key: undefined, route_by_instructions: undefined };
   }
@@ -140,6 +146,9 @@ export function WorkflowHandoffForm({
 
   const handler = draft.handler;
   const needsTarget = (handler.type === "agent" || handler.type === "squad" || handler.type === "member") && !handler.id;
+  // A stored handler this build cannot represent renders as "none"; saving it
+  // would rewrite the step, so the save stays unavailable.
+  const unrepresentable = Boolean(handler.unknown_type);
   const dirty = !sameStep(savedHandoff(draft), savedHandoff(saved));
   const askScope = canEdit && canCopyForProject && dirty && !!project && !workflow.is_default && sharing.others.length > 0;
   useEffect(() => {
@@ -216,7 +225,11 @@ export function WorkflowHandoffForm({
               {t(($) => $.workflows.editor.cancel)}
             </Button>
           )}
-          <Button size="sm" onClick={() => void save()} disabled={!dirty || needsTarget || setHandoff.isPending}>
+          <Button
+            size="sm"
+            onClick={() => void save()}
+            disabled={!dirty || needsTarget || unrepresentable || setHandoff.isPending}
+          >
             {setHandoff.isPending && <Spinner className="size-3.5" />}
             {t(($) => $.workflows.editor.save)}
           </Button>
@@ -329,6 +342,8 @@ export function HandoffFields({
   );
   const nextDefaultLabel = defaultNextLabel ?? (nextDefault ? labelOf(nextDefault) : "");
   const agent = runsAgent(step.handler);
+  const program = step.handler.type === "program";
+  const unrepresentable = Boolean(step.handler.unknown_type);
   const byInstructions = routesByInstructions(step);
   const listed = useMemo(() => new Set(workflow.steps.map((s) => s.status_key)), [workflow.steps]);
   const refOptions = useMemo<StepRefOption[]>(
@@ -372,6 +387,13 @@ export function HandoffFields({
           <p className="text-caption leading-5 text-muted-foreground">{t(($) => $.workflows.handoff.project_lead_hint)}</p>
         )}
       </Field>
+
+      {program && step.handler.id && <ProgramStepPreview programId={step.handler.id} />}
+      {unrepresentable && (
+        <p className="text-caption leading-5 text-muted-foreground">
+          {t(($) => $.workflows.handoff.unknown_handler, { type: step.handler.unknown_type ?? "" })}
+        </p>
+      )}
 
       {agent && (
         <>
@@ -493,10 +515,12 @@ function HandlerPicker({
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
   const { data: members = [] } = useQuery(memberListOptions(wsId));
+  const { programs } = usePrograms(wsId, { includeDisabled: true });
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const matches = (name: string) => !q || name.toLowerCase().includes(q);
+  const programRows = programs.filter((p) => matches(p.name));
   const agentRows = agents.filter((a) => !a.archived_at && matches(a.name));
   const squadRows = squads.filter((s) => !s.archived_at && matches(s.name));
   const memberRows = members.filter((m) => matches(m.name));
@@ -507,24 +531,28 @@ function HandlerPicker({
     setOpen(false);
   };
   const is = (type: string, id?: string) => value.type === type && (id === undefined || value.id === id);
+  const selectedProgram = value.type === "program" ? programs.find((p) => p.id === value.id) : undefined;
   const name =
     value.type === "project_lead"
       ? leadLabel
-      : value.id
-        ? (value.type === "agent"
-            ? agents.find((a) => a.id === value.id)?.name
-            : value.type === "squad"
-              ? squads.find((s) => s.id === value.id)?.name
-              : members.find((m) => m.user_id === value.id)?.name) ?? ""
-        : value.type === "none"
-          ? noneLabel
-          : "";
+      : value.type === "program"
+        ? (selectedProgram?.name ?? "")
+        : value.id
+          ? (value.type === "agent"
+              ? agents.find((a) => a.id === value.id)?.name
+              : value.type === "squad"
+                ? squads.find((s) => s.id === value.id)?.name
+                : members.find((m) => m.user_id === value.id)?.name) ?? ""
+          : value.type === "none"
+            ? noneLabel
+            : "";
   const effect = {
     none: t(($) => $.workflows.handoff.effect_none),
     agent: t(($) => $.workflows.handoff.effect_agent),
     squad: t(($) => $.workflows.handoff.effect_squad),
     member: t(($) => $.workflows.handoff.effect_member),
     project_lead: t(($) => $.workflows.handoff.effect_project_lead),
+    program: t(($) => $.workflows.handoff.effect_program),
     creator: "",
   }[value.type];
   const placeholder = t(($) => $.workflows.handoff.pick_handler);
@@ -585,6 +613,25 @@ function HandlerPicker({
           ))}
         </PickerSection>
       )}
+      {programRows.length > 0 && (
+        <PickerSection label={t(($) => $.workflows.handoff.group_programs)}>
+          {programRows.map((program) => (
+            <PickerItem
+              key={program.id}
+              selected={is("program", program.id)}
+              disabled={Boolean(program.disabled_at)}
+              onClick={() => pick({ type: "program", id: program.id })}
+            >
+              <span className="truncate">{program.name}</span>
+              <span className="shrink-0 text-caption text-muted-foreground">
+                {program.disabled_at
+                  ? t(($) => $.workflows.handoff.program_disabled)
+                  : t(($) => $.workflows.handoff.program_version, { version: program.current_version })}
+              </span>
+            </PickerItem>
+          ))}
+        </PickerSection>
+      )}
       {(memberRows.length > 0 || !q) && (
         <PickerSection label={t(($) => $.workflows.handoff.group_members)}>
           {!q && (
@@ -605,7 +652,9 @@ function HandlerPicker({
           ))}
         </PickerSection>
       )}
-      {q && agentRows.length === 0 && squadRows.length === 0 && memberRows.length === 0 && <PickerEmpty />}
+      {q && agentRows.length === 0 && squadRows.length === 0 && memberRows.length === 0 && programRows.length === 0 && (
+        <PickerEmpty />
+      )}
     </PropertyPicker>
   );
 }
@@ -769,6 +818,45 @@ export function BriefBlock({ brief, loading }: { brief: string | undefined; load
         <Spinner className="size-4" />
       ) : (
         <pre className="whitespace-pre-wrap break-words font-mono text-caption leading-5 text-foreground">{brief}</pre>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What a Program step runs, as read-only text: the saved Program's name,
+ * version and disabled state, and its source only when the caller may read it.
+ * Nothing here can edit, run or re-store the script.
+ */
+function ProgramStepPreview({ programId }: { programId: string }) {
+  const { t } = useT("issues");
+  const wsId = useWorkspaceId();
+  const { programs } = usePrograms(wsId, { includeDisabled: true });
+  const selected = programs.find((p) => p.id === programId);
+  const { data: detail, isError } = useProgram(wsId, programId, { includeSource: true });
+  const source = detail?.script ?? null;
+
+  return (
+    <div className="space-y-2 rounded-lg border border-surface-border bg-muted/40 p-3">
+      <p className="text-caption font-medium">
+        {selected?.name ?? t(($) => $.workflows.handoff.program_unavailable)}
+      </p>
+      <p className="text-caption text-muted-foreground">
+        {selected
+          ? t(($) => $.workflows.handoff.program_version, { version: selected.current_version })
+          : null}
+        {selected?.disabled_at ? ` · ${t(($) => $.workflows.handoff.program_disabled)}` : ""}
+      </p>
+      {source ? (
+        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-caption leading-5 text-foreground">
+          {source}
+        </pre>
+      ) : (
+        <p className="text-caption text-muted-foreground">
+          {isError
+            ? t(($) => $.workflows.handoff.program_source_forbidden)
+            : t(($) => $.workflows.handoff.program_preview_note)}
+        </p>
       )}
     </div>
   );

@@ -102,3 +102,20 @@ Para excluir um fluxo de trabalho, primeiro mude os projetos que o usam para out
 - [Projetos](/projects) — organize as tarefas que seguem um fluxo de trabalho.
 - [Ações rápidas](/quick-actions) — salve um pedido frequente como um botão na tarefa.
 - [Automações](/autopilots) — inicie trabalhos recorrentes por agendamento ou evento externo.
+
+## Entregar uma etapa a um programa
+
+Uma etapa também pode ser entregue a um [programa](/programs) salvo: escolha **Programa** em **Ao entrar, entregar para** e selecione um na seção **Programas**. A etapa guarda apenas o ID do programa, então renomear o programa não religa a etapa.
+
+Uma etapa de programa mostra uma pré-visualização somente leitura do programa salvo em vez de um campo de script. Ela não guarda instruções nem roteamento por instruções; uma escrita que os forneça é recusada.
+
+Entrar na etapa executa o script salvo do programa uma vez, sem argumentos e sem modelo. O código de saída da execução decide para onde a tarefa vai:
+
+| Resultado da execução | Para onde a tarefa vai |
+|---|---|
+| Saída normal 0 | O próximo status da etapa |
+| Saída normal diferente de zero | O status de retorno da etapa |
+| Sem saída normal (falha ao iniciar, sinal, prazo) | Nenhum lugar; a entrada registra uma falha explícita |
+| Cancelada ou expirada | Nenhum lugar |
+
+O texto de saída nunca decide o resultado. Uma etapa cujo programa não pode ser vinculado (programa desativado, nenhum diretório aprovado único, autoridade ausente) registra uma entrada bloqueada e não inicia nada; a tarefa mantém o status definido pela movimentação.

@@ -101,6 +101,10 @@ Use `--no-start` quando a atribuição servir apenas para registrar a responsabi
 
 Se uma atribuição ou mudança de status não iniciar execução — por exemplo, porque a tarefa está em `backlog` ou o agente não tem runtime — o comando informa o motivo em `stderr`. Ao passar `--no-start`, ele só exibe uma nota em `stderr` se a flag realmente suprimiu uma execução que a alteração teria iniciado (como uma transferência de fluxo de trabalho para um agente), mantendo os demais casos silenciosos. O comando `issue batch update` mostra a mesma observação na coluna de motivo.
 
+## Atribuir um Program
+
+Você também pode atribuir uma tarefa a um **Program** Bash habilitado no workspace (`assignee_type: "program"`, `assignee_id: "<program-uuid>"`; na CLI, `--to program:<uuid>` ou `--to-id <uuid>`). Cada mudança efetiva para um Program cria uma execução no único diretório local aprovado do projeto, sem chamadas a modelos de IA. Reatribuir ou limpar o responsável bloqueia execuções pendentes obsoletas, e cada execução finalizada publica um comentário de resultado somente leitura (`{"stdout","stderr","exitcode"}`) com `program_id` e `run_id` separados. Nos aplicativos Web e desktop, escolha o Program no grupo **Programs** do seletor de responsável; o seletor envia o UUID do Program, nunca um membro ou agente de mesmo nome, e lista apenas Programs habilitados.
+
 ## Próximos passos
 
 - [@-mencionar agentes em comentários](/mentioning-agents) — resolva uma nova dúvida sem trocar o responsável.

@@ -59,6 +59,12 @@ vi.mock("@multica/core/workspace/hooks", () => ({
   }),
 }));
 
+// The assignee pill resolves a picked Program's name from the workspace
+// Program list; this suite exercises the create flow, not that lookup.
+vi.mock("@multica/core/programs", () => ({
+  useProgramName: () => null,
+}));
+
 vi.mock("../navigation", () => ({
   useOptionalNavigation: () => ({ push: vi.fn() }),
 }));

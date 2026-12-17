@@ -1194,7 +1194,8 @@
       "recent_group": "Recientes",
       "members_group": "Miembros",
       "agents_group": "Agentes",
-      "squads_group": "Squads"
+      "squads_group": "Squads",
+      "programs_group": "Program"
     },
     "start_date": {
       "trigger_label": "Fecha de inicio",
@@ -1782,7 +1783,8 @@
       "member": "Miembro",
       "project_lead": "Líder del proyecto",
       "creator": "Creador de la tarea",
-      "project_lead_named": "{{name}} (líder del proyecto)"
+      "project_lead_named": "{{name}} (líder del proyecto)",
+      "program": "Programa"
     },
     "settings": {
       "title": "Flujos de trabajo",
@@ -1998,7 +2000,15 @@
       "ref_effect_none": "Mismo responsable · sin ejecución",
       "ref_effect_run": "{{name}} · se ejecuta al momento",
       "ref_effect_assign": "{{name}} · solo cambia el responsable",
-      "ref_effect_lead": "{{name}} · según el proyecto"
+      "ref_effect_lead": "{{name}} · según el proyecto",
+      "effect_program": "Programa · se ejecuta al entrar en el paso",
+      "group_programs": "Programas",
+      "program_disabled": "Desactivado",
+      "program_version": "Versión {{version}}",
+      "program_unavailable": "Este programa no está disponible.",
+      "program_source_forbidden": "No puedes leer el código de este programa.",
+      "program_preview_note": "Vista previa de solo lectura del programa guardado.",
+      "unknown_handler": "El responsable de este paso ({{type}}) no es compatible aquí, por lo que no se puede guardar."
     },
     "columns": {
       "new_status": "Estado nuevo…",
@@ -2302,5 +2312,50 @@
     "project_updated": "Proyecto actualizado",
     "issue_moved": "Tarea movida",
     "issue_updated": "Tarea actualizada"
+  },
+  "programs": {
+    "title": "Programas",
+    "description": "Programas Bash guardados que este espacio de trabajo puede ejecutar y las ejecuciones que produjeron.",
+    "create": "Nuevo programa",
+    "search": "Buscar programas",
+    "include_disabled": "Incluir desactivados",
+    "column_name": "Nombre",
+    "column_version": "Versión",
+    "column_state": "Estado",
+    "column_id": "ID",
+    "column_digest": "Resumen",
+    "version": "v{{version}}",
+    "disabled": "Desactivado",
+    "enabled": "Activado",
+    "actions": "Acciones del programa",
+    "open": "Abrir",
+    "edit": "Editar",
+    "disable": "Desactivar",
+    "empty": "Aún no hay programas.",
+    "previous": "Anterior",
+    "next": "Siguiente",
+    "created_toast": "Se creó «{{name}}»",
+    "updated_toast": "Se guardó «{{name}}»",
+    "disabled_toast": "Se desactivó «{{name}}»",
+    "write_error": "No se pudo guardar el programa",
+    "write_description": "Un programa ejecuta solo su script guardado, sin argumentos ni modelo.",
+    "field_description": "Descripción",
+    "field_script": "Script",
+    "script_unchanged": "Déjalo vacío para conservar el script guardado",
+    "cancel": "Cancelar",
+    "save": "Guardar",
+    "detail_title": "Programa",
+    "detail_description": "Detalle de solo lectura del programa guardado y sus ejecuciones.",
+    "not_found": "Este programa no está disponible.",
+    "runs_title": "Ejecuciones",
+    "runs_empty": "Aún no hay ejecuciones.",
+    "source_unavailable": "No puedes leer el código de este programa.",
+    "run_cancelled": "Cancelación solicitada",
+    "cancel_run": "Cancelar",
+    "exitcode": "Código de salida",
+    "no_exitcode": "ninguno",
+    "truncated": "… truncado",
+    "stream_stdout": "Salida estándar",
+    "stream_stderr": "Error estándar"
   }
 }

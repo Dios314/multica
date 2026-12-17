@@ -36,6 +36,7 @@ const PICKS = [
 ];
 
 vi.mock("@tanstack/react-query", () => ({
+  queryOptions: (options: unknown) => options,
   useQuery: ({ queryKey }: { queryKey: string[] }) => {
     if (queryKey[0] === "members") return { data: MEMBERS };
     if (queryKey[0] === "agents") return { data: AGENTS };
