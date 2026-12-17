@@ -397,25 +397,28 @@ type AutopilotRuleVersion struct {
 }
 
 type AutopilotRun struct {
-	ID                 pgtype.UUID        `json:"id"`
-	AutopilotID        pgtype.UUID        `json:"autopilot_id"`
-	TriggerID          pgtype.UUID        `json:"trigger_id"`
-	Source             string             `json:"source"`
-	Status             string             `json:"status"`
-	IssueID            pgtype.UUID        `json:"issue_id"`
-	TaskID             pgtype.UUID        `json:"task_id"`
-	TriggeredAt        pgtype.Timestamptz `json:"triggered_at"`
-	CompletedAt        pgtype.Timestamptz `json:"completed_at"`
-	FailureReason      pgtype.Text        `json:"failure_reason"`
-	TriggerPayload     []byte             `json:"trigger_payload"`
-	Result             []byte             `json:"result"`
-	CreatedAt          pgtype.Timestamptz `json:"created_at"`
-	SquadID            pgtype.UUID        `json:"squad_id"`
-	PlannedAt          pgtype.Timestamptz `json:"planned_at"`
-	WebhookDeliveryID  pgtype.UUID        `json:"webhook_delivery_id"`
-	QuotaReservationID pgtype.UUID        `json:"quota_reservation_id"`
-	ReasonCode         pgtype.Text        `json:"reason_code"`
-	IdempotencyKey     pgtype.Text        `json:"idempotency_key"`
+	ID                  pgtype.UUID        `json:"id"`
+	AutopilotID         pgtype.UUID        `json:"autopilot_id"`
+	TriggerID           pgtype.UUID        `json:"trigger_id"`
+	Source              string             `json:"source"`
+	Status              string             `json:"status"`
+	IssueID             pgtype.UUID        `json:"issue_id"`
+	TaskID              pgtype.UUID        `json:"task_id"`
+	TriggeredAt         pgtype.Timestamptz `json:"triggered_at"`
+	CompletedAt         pgtype.Timestamptz `json:"completed_at"`
+	FailureReason       pgtype.Text        `json:"failure_reason"`
+	TriggerPayload      []byte             `json:"trigger_payload"`
+	Result              []byte             `json:"result"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	SquadID             pgtype.UUID        `json:"squad_id"`
+	PlannedAt           pgtype.Timestamptz `json:"planned_at"`
+	WebhookDeliveryID   pgtype.UUID        `json:"webhook_delivery_id"`
+	QuotaReservationID  pgtype.UUID        `json:"quota_reservation_id"`
+	ReasonCode          pgtype.Text        `json:"reason_code"`
+	IdempotencyKey      pgtype.Text        `json:"idempotency_key"`
+	ProgramRunID        pgtype.UUID        `json:"program_run_id"`
+	ProgramSettleState  pgtype.Text        `json:"program_settle_state"`
+	ProgramSettleReason string             `json:"program_settle_reason"`
 }
 
 type AutopilotSubscriber struct {

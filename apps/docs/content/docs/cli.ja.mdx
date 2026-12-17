@@ -641,3 +641,5 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 - [認証とトークン](/auth-tokens) — PAT の作成、更新、失効。
 - [トラブルシューティング](/troubleshooting) — コマンドのエラーと、いつまでも開始しない実行の診断。
 - [エージェントの作成と設定](/agents-create) — `agent create` 各フィールドの完全な意味。
+
+`autopilot create` と `autopilot update` は `--program-id <uuid>`（Program の正規 UUID。`--agent`、`--squad`、`--squad-id` と排他）も受け付けます。両コマンドは保存された担当者の種類と ID を出力し、UUID でない値はリクエスト前に拒否されます。

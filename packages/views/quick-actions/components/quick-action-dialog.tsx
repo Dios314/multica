@@ -163,9 +163,15 @@ export function QuickActionDialog({
             </FieldLabel>
             <AgentPicker
               assignee={form.assigneeId ? { type: form.assigneeType, id: form.assigneeId } : null}
-              onChange={(next) =>
-                setForm((f) => ({ ...f, assigneeType: next.type, assigneeId: next.id }))
-              }
+              // A quick action targets an agent or a squad only; the Programs
+              // group belongs to Autopilots.
+              allowPrograms={false}
+              onChange={(next) => {
+                const type = next.type;
+                if (type === "program") return;
+                const id = next.id;
+                setForm((f) => ({ ...f, assigneeType: type, assigneeId: id }));
+              }}
               emptyOption={{
                 label: t(($) => $.quick_actions.no_target),
                 onSelect: () => setForm((f) => ({ ...f, assigneeId: "" })),

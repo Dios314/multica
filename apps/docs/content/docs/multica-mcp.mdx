@@ -120,3 +120,5 @@ Clients that support `@`-mentions or resource browsing can read Multica entities
 - [Authentication and tokens](/auth-tokens) — learn how sessions, PATs, and machine credentials work.
 - [Using the CLI](/cli) — local login and `multica mcp` stdio usage.
 - [Security model](/security-model) — workspace boundaries and credential isolation.
+
+Public MCP exposes no Autopilot tool: no MCP caller can create, retarget or trigger a Program Autopilot. The Program tools resolve the same identity and the same denials as the API, the Web dialog and the CLI, and a read-only scope still grants no write.

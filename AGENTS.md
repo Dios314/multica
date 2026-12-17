@@ -59,8 +59,8 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 - Default tests must never resolve or execute user-installed agent CLIs (pass fake/missing paths; add new default CLI names to `scripts/agent-cli-command-names.txt`). Real-agent smoke tests require `-tags=agentintegration` and `MULTICA_RUN_REAL_AGENT_SMOKE=1` and explicit authorization.
 
 ### Docs Sync & Feature Flags
-- When changing user-visible behavior, a setting, a default, a shortcut, or an entry point, `rg` `apps/docs/content/docs` for the feature name and old terms, and update every affected page across all locale siblings in the same PR.
-- Exception (PR #11111): do **not** document features gated behind a default-off flag in `server/internal/featureflags/keys.go` (permanently enabled compat keys excluded) in `apps/docs/content/docs/` or `README*.md`; note why in the PR description, and add all-locale docs when flipping the flag default-on / GA.
+- When changing user-visible behavior, a setting, a default, a shortcut, or an entry point, `rg` `apps/docs/content/docs` for the feature name and old terms, and update the affected English (`*.mdx`) and Chinese (`*.zh.mdx`) pages in the same PR. The other locale siblings (`fr`, `ja`, `ko`, `pt-BR`, `zh-Hant`) are not maintained in this fork: leave them unchanged.
+- Exception (PR #11111): do **not** document features gated behind a default-off flag in `server/internal/featureflags/keys.go` (permanently enabled compat keys excluded) in `apps/docs/content/docs/` or `README*.md`; note why in the PR description, and add the English and Chinese docs when flipping the flag default-on / GA.
 
 ## Public Repository Writing
 

@@ -140,6 +140,8 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"857_autopilot_run_program_settle_idx":                      "idx_autopilot_run_program_settle_pending",
+	"855_autopilot_run_program_idx":                             "idx_autopilot_run_program_run_id",
 	"851_program_workflow_entry_pending_idx":                    "idx_program_workflow_entry_pending",
 	"850_program_workflow_entry_current_idx":                    "uq_program_workflow_entry_current",
 	"846_program_issue_pending_idx":                             "idx_program_run_issue_pending_result",

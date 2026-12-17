@@ -8,6 +8,7 @@ import {
 } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { autopilotDetailOptions, autopilotRunsOptions, autopilotRunOptions } from "@multica/core/autopilots/queries";
+import { parseProgramResultBody, useProgramName } from "@multica/core/programs";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import {
   useUpdateAutopilot,
@@ -79,6 +80,7 @@ import { AutopilotDialog } from "./autopilot-dialog";
 import { EditScheduleTriggerDialog } from "./edit-schedule-trigger-dialog";
 import { EditWebhookTriggerDialog } from "./edit-webhook-trigger-dialog";
 import { useRunAutopilotNow } from "./use-run-autopilot-now";
+import { ProgramResultView } from "../../programs/components/program-result-view";
 import { useRegisterCommandBarContext } from "../../search/register-context";
 import { WebhookPayloadPreview } from "./webhook-payload-preview";
 import { WebhookDeliveriesSection } from "./webhook-deliveries-section";
@@ -192,6 +194,50 @@ function StopRunButton({ taskId }: { taskId: string }) {
   );
 }
 
+/**
+ * The linked Program Run of a Program Autopilot occurrence, rendered with the
+ * same read-only result component the Issue and management surfaces use. It is
+ * absent when the caller may not read the Run — the intersection of Autopilot
+ * and Program Run read rights applies server-side.
+ */
+function ProgramRunResult({ run }: { run: AutopilotRun }) {
+  const { t } = useT("autopilots");
+  const wsId = useWorkspaceId();
+  const programRun = run.program_run;
+  const programName = useProgramName(wsId, programRun?.program_id);
+  if (!programRun) return null;
+
+  const result = parseProgramResultBody(JSON.stringify(programRun.result));
+  return (
+    <div className="px-3 pb-3">
+      <div className="mb-1 flex flex-wrap items-center gap-3 text-caption text-muted-foreground">
+        {programRun.started_at && (
+          <span>{t(($) => $.run.program_started, { time: programRun.started_at })}</span>
+        )}
+        {programRun.finished_at && (
+          <span>{t(($) => $.run.program_finished, { time: programRun.finished_at })}</span>
+        )}
+        {typeof programRun.duration_ms === "number" && (
+          <span>{t(($) => $.run.program_duration, { ms: programRun.duration_ms })}</span>
+        )}
+      </div>
+      <ProgramResultView
+        result={result}
+        metadata={{
+          program_id: programRun.program_id,
+          program_name: programName ?? "",
+          run_id: programRun.run_id,
+          state: programRun.state,
+          exitcode: programRun.result.exitcode,
+          reason: programRun.reason ?? "",
+          stdout_truncated: programRun.truncated === true,
+          stderr_truncated: programRun.truncated === true,
+        }}
+      />
+    </div>
+  );
+}
+
 function RunRow({
   run,
   agentId,
@@ -276,16 +322,25 @@ function RunRow({
   );
 
   const rowClass = "flex min-h-10 items-center gap-3 px-3 py-2 text-body transition-colors hover:bg-accent/30";
+  const programResult = run.program_run ? <ProgramRunResult run={run} /> : null;
 
   if (run.issue_id) {
     return (
-      <AppLink href={wsPaths.issueDetail(issueRef)} className={cn(rowClass, "cursor-pointer")}>
-        {content}
-      </AppLink>
+      <div>
+        <AppLink href={wsPaths.issueDetail(issueRef)} className={cn(rowClass, "cursor-pointer")}>
+          {content}
+        </AppLink>
+        {programResult}
+      </div>
     );
   }
 
-  return <div className={rowClass}>{content}</div>;
+  return (
+    <div>
+      <div className={rowClass}>{content}</div>
+      {programResult}
+    </div>
+  );
 }
 
 function RunHistoryList({

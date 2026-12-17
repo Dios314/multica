@@ -152,7 +152,10 @@
     "skipped_group": {
       "label": "スキップ済み",
       "summary": "スキップされた実行 {{count}} 件"
-    }
+    },
+    "program_started": "開始 {{time}}",
+    "program_finished": "終了 {{time}}",
+    "program_duration": "所要 {{ms}} ms"
   },
   "webhook_payload": {
     "label": "Webhook イベント:",
@@ -321,7 +324,7 @@
     "toast_update_failed": "オートパイロットを更新できませんでした",
     "section_assignee": "担当者",
     "select_agent": "エージェントを選択",
-    "select_assignee": "エージェントまたはスクワッドを選択",
+    "select_assignee": "エージェント、スクワッド、またはプログラムを選択",
     "section_project": "プロジェクト",
     "project_hint": "実行環境も決まります — このプロジェクトのリポジトリまたはローカルディレクトリ",
     "no_project": "プロジェクトなし",
@@ -381,7 +384,7 @@
     "schedule_empty": "スケジュールはありません。このオートパイロットは手動で実行したときだけ動きます。",
     "schedule_add": "スケジュールを追加",
     "error_title_required": "オートパイロット名を入力してください。",
-    "error_assignee_required": "実行するエージェントまたはスクワッドを選択してください。",
+    "error_assignee_required": "このオートパイロットを実行するエージェント、スクワッド、またはプログラムを選択してください。",
     "output_modes": {
       "create_issue": {
         "label": "タスクを作成",
@@ -392,7 +395,13 @@
         "description": "タスクを作成せず、静かに実行します"
       }
     },
-    "event_filter_condition_all": "かつ本文がすべての条件を満たす"
+    "event_filter_condition_all": "かつ本文がすべての条件を満たす",
+    "program_description_label": "説明",
+    "program_description_hint": "任意 — 実行されません",
+    "program_description_placeholder": "このオートパイロットに関する任意のメモ",
+    "program_preview_label": "保存済みスクリプト（読み取り専用）",
+    "program_preview_unavailable": "このプログラムのソースは閲覧できません。",
+    "program_open_link": "プログラムを開く"
   },
   "schedule_editor": {
     "time_label": "時刻",
@@ -483,11 +492,12 @@
   "agent_picker": {
     "filter_placeholder": "エージェントまたはスクワッドを絞り込み...",
     "select_agent": "エージェントを選択",
-    "select_assignee": "エージェントまたはスクワッドを選択",
+    "select_assignee": "エージェント、スクワッド、またはプログラムを選択",
     "agents_group": "エージェント",
     "squads_group": "スクワッド",
     "agent_runtime_required": "このエージェントを選択する前にランタイムをバインドしてください",
-    "squad_runtime_required": "選択する前に、このスクワッドのリーダーにランタイムをバインドしてください"
+    "squad_runtime_required": "選択する前に、このスクワッドのリーダーにランタイムをバインドしてください",
+    "programs_group": "プログラム"
   },
   "timezone_picker": {
     "search_placeholder": "タイムゾーンを検索..."

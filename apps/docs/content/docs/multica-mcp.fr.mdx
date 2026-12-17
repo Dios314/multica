@@ -120,3 +120,5 @@ Les clients prenant en charge les mentions `@` ou le parcours de ressources peuv
 - [Authentification et jetons](/auth-tokens) — fonctionnement des sessions, PAT et jetons machine.
 - [Utiliser la CLI](/cli) — connexion locale et utilisation de `multica mcp`.
 - [Modèle de sécurité](/security-model) — isolation des espaces de travail et contrôle d'accès.
+
+Le MCP public n'expose aucun outil Autopilot : aucun appelant MCP ne peut créer, recibler ou déclencher un Autopilot de Program. Les outils Program résolvent la même identité et les mêmes refus que l'API, la boîte de dialogue Web et la CLI, et un scope en lecture seule n'accorde toujours aucune écriture.

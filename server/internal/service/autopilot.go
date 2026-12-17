@@ -44,6 +44,10 @@ type AutopilotService struct {
 	TaskSvc      *TaskService
 	Entitlements entitlement.Provider
 	QuotaMetrics AutopilotQuotaMetrics
+	// ProgramDispatcher admits the Program Run for a Program Autopilot
+	// occurrence. The handler package owns the Program admission contract and
+	// wires itself in after construction; a nil dispatcher fails closed.
+	ProgramDispatcher ProgramAutopilotDispatcher
 }
 
 // DefaultAutopilotTriggerTimezone is the timezone used to render Autopilot
@@ -226,28 +230,32 @@ func (s *AutopilotService) AdmitAutopilotWebhookDelivery(
 	// Webhook admission has no member actor → the automation principal is this
 	// trigger's created_by (MUL-6951; see ResolveAutopilotTriggerPrincipal); the
 	// per-run reason code is not surfaced to a human here, so it is dropped.
-	if reason, _, skip := s.shouldSkipDispatch(ctx, autopilot, pgtype.UUID{}, triggerID); skip {
-		run, err := s.recordSkippedRun(
-			ctx,
-			autopilot,
-			triggerID,
-			"webhook",
-			payload,
-			pgtype.Timestamptz{},
-			deliveryID,
-			reason,
-		)
-		if err != nil {
-			return s.recoverConcurrentWebhookAdmission(
+	// A Program Autopilot resolves no leader: its admission is the Program
+	// branch's own.
+	if !autopilotAssigneeIsProgram(autopilot) {
+		if reason, _, skip := s.shouldSkipDispatch(ctx, autopilot, pgtype.UUID{}, triggerID); skip {
+			run, err := s.recordSkippedRun(
 				ctx,
+				autopilot,
+				triggerID,
+				"webhook",
+				payload,
+				pgtype.Timestamptz{},
 				deliveryID,
-				fmt.Errorf("admit webhook delivery: create skipped run: %w", err),
+				reason,
 			)
+			if err != nil {
+				return s.recoverConcurrentWebhookAdmission(
+					ctx,
+					deliveryID,
+					fmt.Errorf("admit webhook delivery: create skipped run: %w", err),
+				)
+			}
+			return run, nil
 		}
-		return run, nil
 	}
 
-	if autopilot.ExecutionMode == "create_issue" {
+	if autopilot.ExecutionMode == "create_issue" && !autopilotAssigneeIsProgram(autopilot) {
 		run, err := s.Queries.ResumeFailedWebhookIssueDelivery(ctx, deliveryID)
 		if err == nil {
 			return &run, nil
@@ -327,6 +335,14 @@ func (s *AutopilotService) DispatchAutopilotForWebhookDelivery(
 	run, err := s.AdmitAutopilotWebhookDelivery(ctx, autopilot, triggerID, payload, deliveryID)
 	if err != nil {
 		return nil, err
+	}
+	// A Program occurrence enqueues no Agent task, so neither the create_issue
+	// task repair nor the run_only task-link repair applies. Re-dispatching the
+	// same occurrence is idempotent: the origin-event identity returns the
+	// original Program Run.
+	if autopilotAssigneeIsProgram(autopilot) {
+		dispatched, _, err := s.dispatchAutopilotRun(ctx, autopilot, triggerID, "webhook", run, pgtype.UUID{})
+		return dispatched, err
 	}
 	if isAutopilotRunComplete(*run) {
 		if autopilot.ExecutionMode == "create_issue" {
@@ -518,7 +534,7 @@ func (s *AutopilotService) DispatchAutopilotForPlan(
 		return &existing, nil
 
 	case err == nil:
-		if autopilot.ExecutionMode == "run_only" && !existing.TaskID.Valid {
+		if autopilot.ExecutionMode == "run_only" && !existing.TaskID.Valid && !autopilotAssigneeIsProgram(autopilot) {
 			repaired, found, repairErr := s.repairAutopilotRunTaskLink(ctx, existing)
 			if repairErr != nil {
 				return nil, fmt.Errorf("dispatch for plan: %w", repairErr)
@@ -576,6 +592,11 @@ func (s *AutopilotService) DispatchAutopilotForPlan(
 //   - running with a valid task_id — the task is queued, the
 //     listener will close the run when the task terminates.
 //
+// A Program occurrence enqueues no Agent task: its downstream side effect is
+// the admitted Program Run, so a linked program_run_id is the equivalent
+// observable evidence and a retry must reuse the run instead of dispatching a
+// second process (AC05).
+//
 // Anything else — most importantly issue_created/running with NULL
 // issue_id/task_id, or the brief 'pending' state — is a partial run:
 // the run row was inserted before the dispatch path could create the
@@ -586,9 +607,20 @@ func isAutopilotRunComplete(run db.AutopilotRun) bool {
 	case "completed", "failed", "skipped":
 		return true
 	case "issue_created":
-		return run.IssueID.Valid
+		return run.IssueID.Valid || run.ProgramRunID.Valid
 	case "running":
-		return run.TaskID.Valid
+		return run.TaskID.Valid || run.ProgramRunID.Valid
+	default:
+		return false
+	}
+}
+
+// isAutopilotRunTerminal reports whether a run already reached an outcome that
+// no dispatch may reopen.
+func isAutopilotRunTerminal(run db.AutopilotRun) bool {
+	switch run.Status {
+	case "completed", "failed", "skipped":
+		return true
 	default:
 		return false
 	}
@@ -611,9 +643,13 @@ func (s *AutopilotService) dispatchAutopilot(
 	idempotencyKey string,
 	metering autopilotRunMetering,
 ) (*db.AutopilotRun, dispatch.ReasonCode, error) {
-	if reason, code, skip := s.shouldSkipDispatch(ctx, autopilot, actorUserID, triggerID); skip {
-		run, err := s.recordSkippedRun(ctx, autopilot, triggerID, source, payload, plannedAt, webhookDeliveryID, reason)
-		return run, code, err
+	// A Program Autopilot resolves no leader, consults no Agent readiness and
+	// passes no invocation gate: the Program branch owns admission.
+	if !autopilotAssigneeIsProgram(autopilot) {
+		if reason, code, skip := s.shouldSkipDispatch(ctx, autopilot, actorUserID, triggerID); skip {
+			run, err := s.recordSkippedRun(ctx, autopilot, triggerID, source, payload, plannedAt, webhookDeliveryID, reason)
+			return run, code, err
+		}
 	}
 
 	// Determine initial status based on execution mode.
@@ -646,6 +682,13 @@ func (s *AutopilotService) dispatchAutopilot(
 		return nil, dispatch.ReasonInternalError, fmt.Errorf("create run: %w", err)
 	}
 	if reused {
+		// A retried occurrence whose first attempt died before the Program Run
+		// was admitted has nothing downstream yet. Dispatch it now: the
+		// occurrence identity fences a second process, so the retry can only
+		// resolve to the single Run this occurrence owns (AC05).
+		if autopilotAssigneeIsProgram(autopilot) && !run.ProgramRunID.Valid && !isAutopilotRunTerminal(run) {
+			return s.dispatchAutopilotRun(ctx, autopilot, triggerID, source, &run, actorUserID)
+		}
 		return &run, dispatch.ReasonCode(run.ReasonCode.String), nil
 	}
 	s.captureAutopilotRunStarted(autopilot, run, source)
@@ -664,6 +707,9 @@ func (s *AutopilotService) dispatchAutopilotRun(
 	run *db.AutopilotRun,
 	actorUserID pgtype.UUID,
 ) (*db.AutopilotRun, dispatch.ReasonCode, error) {
+	if autopilotAssigneeIsProgram(autopilot) {
+		return s.dispatchProgramOccurrence(ctx, autopilot, triggerID, source, run, actorUserID)
+	}
 	if err := s.guardAutopilotProjectAccess(ctx, autopilot, run, actorUserID); err != nil {
 		if skipped, code := s.handleDispatchSkip(ctx, autopilot, run, err); skipped != nil {
 			return skipped, code, nil

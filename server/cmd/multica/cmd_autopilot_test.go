@@ -21,6 +21,7 @@ func newAutopilotCreateTestCmd() *cobra.Command {
 	cmd.Flags().String("agent", "", "")
 	cmd.Flags().String("squad", "", "")
 	cmd.Flags().String("squad-id", "", "")
+	cmd.Flags().String("program-id", "", "")
 	cmd.Flags().String("mode", "", "")
 	cmd.Flags().String("project", "", "")
 	cmd.Flags().String("issue-title-template", "", "")
@@ -36,6 +37,7 @@ func newAutopilotUpdateTestCmd() *cobra.Command {
 	cmd.Flags().String("agent", "", "")
 	cmd.Flags().String("squad", "", "")
 	cmd.Flags().String("squad-id", "", "")
+	cmd.Flags().String("program-id", "", "")
 	cmd.Flags().String("project", "", "")
 	cmd.Flags().String("status", "", "")
 	cmd.Flags().String("mode", "", "")
@@ -1496,7 +1498,7 @@ func TestRunAutopilotCreateRequiresAssignee(t *testing.T) {
 	_ = cmd.Flags().Set("mode", "create_issue")
 
 	err := runAutopilotCreate(cmd, nil)
-	if err == nil || !strings.Contains(err.Error(), "--agent, --squad, or --squad-id is required") {
+	if err == nil || !strings.Contains(err.Error(), "--agent, --squad, --squad-id, or --program-id is required") {
 		t.Fatalf("error = %v, want missing assignee error", err)
 	}
 }
@@ -1634,5 +1636,42 @@ func TestRunAutopilotDeliveriesShowsIgnoredReason(t *testing.T) {
 	}
 	if len(got.Deliveries) != 2 || got.Deliveries[0]["payload_condition_failure"] == nil {
 		t.Fatalf("json output dropped payload_condition_failure:\n%s", out)
+	}
+}
+
+// A Program assignee is selected by canonical UUID only, and is mutually
+// exclusive with the agent and squad selectors.
+func TestResolveAutopilotAssigneeFromFlagsProgram(t *testing.T) {
+	const programID = "44444444-4444-4444-4444-444444444444"
+
+	cmd := newAutopilotCreateTestCmd()
+	if err := cmd.Flags().Set("program-id", programID); err != nil {
+		t.Fatalf("set program-id: %v", err)
+	}
+	assigneeType, assigneeID, hasAssignee, err := resolveAutopilotAssigneeFromFlags(
+		context.Background(), &cli.APIClient{}, cmd, true,
+	)
+	if err != nil {
+		t.Fatalf("resolve program assignee: %v", err)
+	}
+	if !hasAssignee || assigneeType != "program" || assigneeID != programID {
+		t.Fatalf("got (%q, %q, %v), want program %s", assigneeType, assigneeID, hasAssignee, programID)
+	}
+
+	notUUID := newAutopilotCreateTestCmd()
+	_ = notUUID.Flags().Set("program-id", "not-a-uuid")
+	if _, _, _, err := resolveAutopilotAssigneeFromFlags(
+		context.Background(), &cli.APIClient{}, notUUID, true,
+	); err == nil || !strings.Contains(err.Error(), "--program-id must be a canonical UUID") {
+		t.Fatalf("non-UUID program id must be rejected, got %v", err)
+	}
+
+	both := newAutopilotCreateTestCmd()
+	_ = both.Flags().Set("program-id", programID)
+	_ = both.Flags().Set("squad-id", "55555555-5555-5555-5555-555555555555")
+	if _, _, _, err := resolveAutopilotAssigneeFromFlags(
+		context.Background(), &cli.APIClient{}, both, true,
+	); err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("program and squad selectors must be mutually exclusive, got %v", err)
 	}
 }

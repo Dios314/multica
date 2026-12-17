@@ -5,8 +5,10 @@ export type AutopilotExecutionMode = "create_issue" | "run_only";
 // `assignee_type` selects which polymorphic actor backs the autopilot:
 // "agent" → assignee_id references agent(id); "squad" → assignee_id references
 // squad(id) and dispatch resolves to squad.leader_id at run time (MUL-2429,
-// Path A). Older servers omit this field — callers should default to "agent".
-export type AutopilotAssigneeType = "agent" | "squad";
+// Path A); "program" → assignee_id references program(id) and each occurrence
+// admits one Program Run with no Agent task at all. Older servers omit this
+// field — callers should default to "agent".
+export type AutopilotAssigneeType = "agent" | "squad" | "program";
 
 export type AutopilotTriggerKind = "schedule" | "webhook" | "api";
 
@@ -148,6 +150,31 @@ export interface AutopilotRun {
   trigger_payload: unknown;
   result: unknown;
   created_at: string;
+  // The linked Program Run of a Program Autopilot occurrence. Absent for Agent
+  // and Squad autopilots, and for an occurrence whose Program Run the caller
+  // may not read — the intersection of Autopilot and Program Run read rights
+  // applies.
+  program_run?: AutopilotProgramRun | null;
+}
+
+/** The Program Run an Autopilot occurrence admitted, as run history and run
+ *  detail expose it. */
+export interface AutopilotProgramRun {
+  run_id: string;
+  program_id: string;
+  program_version: number;
+  source_sha256: string;
+  state: string;
+  reason?: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  duration_ms?: number | null;
+  result: {
+    stdout: string;
+    stderr: string;
+    exitcode: number | null;
+  };
+  truncated?: boolean;
 }
 
 export interface AutopilotQuotaUsage {

@@ -120,3 +120,5 @@ Issue 工具沿用同一契约支持 Program：`create_issue` 和 `update_issue`
 - [认证与令牌](/auth-tokens) — 了解登录会话、PAT 与机器凭据边界。
 - [使用 CLI](/cli) — 本地登录与 `multica mcp` 命令说明。
 - [安全模型](/security-model) — 了解工作区隔离与权限保护机制。
+
+公开 MCP 不暴露任何 Autopilot 工具：任何 MCP 调用方都无法创建、改绑或触发 Program 自动驾驶。Program 工具解析的身份与拒绝结果与 API、Web 对话框和 CLI 一致，只读 scope 仍然不授予写权限。

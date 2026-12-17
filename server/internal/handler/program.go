@@ -1661,7 +1661,7 @@ func (h *Handler) CancelProgramRun(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to commit")
 			return
 		}
-		if expired.IssueID.Valid {
+		if programRunNeedsAfterSettle(expired.IssueID, expired.SourceKind) {
 			h.afterProgramRunSettled(ctx, expired.WorkspaceID, expired.ID)
 		}
 		writeJSON(w, http.StatusOK, programRunToResponse(expired))
@@ -1697,7 +1697,7 @@ func (h *Handler) CancelProgramRun(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to commit cancel")
 			return
 		}
-		if cancelled.IssueID.Valid {
+		if programRunNeedsAfterSettle(cancelled.IssueID, cancelled.SourceKind) {
 			h.afterProgramRunSettled(ctx, cancelled.WorkspaceID, cancelled.ID)
 		}
 		writeJSON(w, http.StatusOK, programRunToResponse(cancelled))
@@ -1796,6 +1796,9 @@ func (h *Handler) RecoverProgramRuns(ctx context.Context) (expiredStarted int64,
 		return expiredStarted, 0, err
 	}
 	if _, err := h.DrainProgramWorkflowTransitions(ctx); err != nil {
+		return expiredStarted, requeuedUnstarted, err
+	}
+	if _, err := h.DrainProgramAutopilotSettlements(ctx); err != nil {
 		return expiredStarted, requeuedUnstarted, err
 	}
 	if _, err := h.PublishPendingProgramResults(ctx); err != nil {

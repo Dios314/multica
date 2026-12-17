@@ -152,7 +152,10 @@
     "skipped_group": {
       "label": "Omitidas",
       "summary": "{{count}} ejecuciones omitidas"
-    }
+    },
+    "program_started": "Iniciado {{time}}",
+    "program_finished": "Finalizado {{time}}",
+    "program_duration": "Tomó {{ms}} ms"
   },
   "webhook_payload": {
     "label": "Evento del webhook:",
@@ -322,7 +325,7 @@
     "toast_update_failed": "No se ha podido actualizar la automatización",
     "section_assignee": "Asignado",
     "select_agent": "Seleccionar agente",
-    "select_assignee": "Seleccionar agente o squad",
+    "select_assignee": "Selecciona agente, escuadrón o programa",
     "section_project": "Proyecto",
     "project_hint": "También define dónde se ejecutan las ejecuciones: el repositorio del proyecto o el directorio local",
     "no_project": "Sin proyecto",
@@ -366,7 +369,7 @@
     "schedule_empty": "Sin programación: esta automatización solo se ejecuta cuando se dispara manualmente.",
     "schedule_add": "Añadir programación",
     "error_title_required": "Introduce un nombre para esta automatización.",
-    "error_assignee_required": "Elige el agente o squad que ejecutará esta automatización.",
+    "error_assignee_required": "Elige el agente, escuadrón o programa que ejecutará este piloto automático.",
     "output_modes": {
       "create_issue": {
         "label": "Crear tarea",
@@ -393,7 +396,13 @@
     "event_filter_condition_value_placeholder": "p. ej., main",
     "event_filter_condition_values_placeholder": "main, release",
     "event_filter_condition_ignore_case": "Ignorar mayúsculas",
-    "event_filter_condition_all": "Y el contenido cumple todas las condiciones"
+    "event_filter_condition_all": "Y el contenido cumple todas las condiciones",
+    "program_description_label": "Descripción",
+    "program_description_hint": "Opcional: nunca se ejecuta",
+    "program_description_placeholder": "Nota opcional sobre este piloto automático",
+    "program_preview_label": "Script guardado (solo lectura)",
+    "program_preview_unavailable": "No puedes leer el código de este programa.",
+    "program_open_link": "Abrir programa"
   },
   "schedule_editor": {
     "time_label": "Hora",
@@ -484,11 +493,12 @@
   "agent_picker": {
     "filter_placeholder": "Filtrar agentes o squads...",
     "select_agent": "Seleccionar agente",
-    "select_assignee": "Seleccionar agente o squad",
+    "select_assignee": "Selecciona agente, escuadrón o programa",
     "agents_group": "Agentes",
     "squads_group": "Squads",
     "agent_runtime_required": "Vincula un runtime antes de seleccionar este agente",
-    "squad_runtime_required": "Vincula un runtime al líder de este squad antes de seleccionarlo"
+    "squad_runtime_required": "Vincula un runtime al líder de este squad antes de seleccionarlo",
+    "programs_group": "Programas"
   },
   "timezone_picker": {
     "search_placeholder": "Buscar zona horaria..."

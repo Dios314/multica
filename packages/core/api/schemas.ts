@@ -3459,6 +3459,29 @@ export const EMPTY_LIST_AUTOPILOTS_RESPONSE = {
 // classification of a non-success run the UI localizes; older servers omit it.
 // Defaults are conservative: an unreadable run degrades to a non-success status
 // so the UI never shows success it cannot confirm. .loose() tolerates new fields.
+// The linked Program Run of a Program Autopilot occurrence. Absent on older
+// servers, on Agent/Squad autopilots, and when the caller may not read the Run
+// — a missing link is "unknown", never a denial the UI should render as one.
+const AutopilotProgramRunSchema = z.object({
+  run_id: z.string().default(""),
+  program_id: z.string().default(""),
+  program_version: z.number().default(0),
+  source_sha256: z.string().default(""),
+  state: z.string().default(""),
+  reason: z.string().optional(),
+  started_at: z.string().nullable().optional(),
+  finished_at: z.string().nullable().optional(),
+  duration_ms: z.number().nullable().optional(),
+  result: z
+    .object({
+      stdout: z.string().default(""),
+      stderr: z.string().default(""),
+      exitcode: z.number().nullable().default(null),
+    })
+    .default({ stdout: "", stderr: "", exitcode: null }),
+  truncated: z.boolean().optional(),
+}).loose();
+
 export const AutopilotRunSchema = z.object({
   id: z.string().default(""),
   autopilot_id: z.string().default(""),
@@ -3474,6 +3497,7 @@ export const AutopilotRunSchema = z.object({
   trigger_payload: z.unknown().default(null),
   result: z.unknown().default(null),
   created_at: z.string().default(""),
+  program_run: AutopilotProgramRunSchema.nullish().catch(undefined),
 }).loose();
 
 export const AutopilotQuotaUsageSchema = z.object({

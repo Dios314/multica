@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,16 +15,62 @@ import (
 // embedded Bash-only daemon, real Bash in a disposable project directory, the
 // real CLI and the real public MCP tools.
 
-// failScript writes one marker and exits with a non-zero code while printing
-// success-looking text, so only the exit code can decide the move.
-func failScript(tag string, code int) string {
+// gatedMarkerScript behaves like markerScript but waits for a release file
+// before it runs, so the test can observe the admitted state without racing
+// the chained Program step's own Bash process.
+func gatedMarkerScript(tag, gate string) string {
+	return fmt.Sprintf(`set -euo pipefail
+if [ "$#" -ne 0 ]; then echo "ARGS_LEAK:$*" >&2; exit 3; fi
+until [ -f %q ]; do sleep 0.02; done
+val="$(cat fixture.txt)"
+printf '%%s' "$val" > "marker-%s-$(date +%%s%%N)-$$.txt"
+echo "%s_OK:${val}"
+`, gate, tag, tag)
+}
+
+// gatedFailScript writes one marker and exits with a non-zero code while
+// printing success-looking text, so only the exit code can decide the move.
+func gatedFailScript(tag, gate string, code int) string {
 	return fmt.Sprintf(`set -uo pipefail
 if [ "$#" -ne 0 ]; then echo "ARGS_LEAK:$*" >&2; exit 3; fi
+until [ -f %q ]; do sleep 0.02; done
 val="$(cat fixture.txt)"
 printf '%%s' "$val" > "marker-%s-$(date +%%s%%N)-$$.txt"
 echo "%s_ALL_GREEN:${val}"
 exit %d
-`, tag, tag, code)
+`, gate, tag, tag, code)
+}
+
+// openGate lets gated scripts past their wait; closeGate makes the next
+// invocation wait again.
+func (e *programIssueE2EEnv) openGate(name string) {
+	e.t.Helper()
+	if err := os.WriteFile(filepath.Join(e.projectDir, name), []byte("go"), 0o600); err != nil {
+		e.t.Fatalf("open gate %s: %v", name, err)
+	}
+}
+
+func (e *programIssueE2EEnv) closeGate(name string) {
+	e.t.Helper()
+	if err := os.Remove(filepath.Join(e.projectDir, name)); err != nil && !os.IsNotExist(err) {
+		e.t.Fatalf("close gate %s: %v", name, err)
+	}
+}
+
+func (e *programIssueE2EEnv) waitForEntryStatus(issueID, statusKey string) map[string]any {
+	e.t.Helper()
+	dl := time.Now().Add(30 * time.Second)
+	for {
+		for _, entry := range e.entriesFor(issueID) {
+			if entry["status_key"] == statusKey {
+				return entry
+			}
+		}
+		if time.Now().After(dl) {
+			e.t.Fatalf("timed out waiting for entry %s on %s: %+v", statusKey, issueID, e.entriesFor(issueID))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // createWorkflow creates a workflow whose in_progress step hands off to a
@@ -224,13 +272,18 @@ func (e *programIssueE2EEnv) statusActivity(issueID string) []map[string]any {
 func TestProgramWorkflowStepsRealDaemonBashE2E(t *testing.T) {
 	env := newProgramIssueE2EEnv(t)
 
-	okProgram := env.createProgram("workflow-ok", markerScript("wfok"))
-	failProgram := env.createProgram("workflow-fail", failScript("wffail", 7))
+	const (
+		okGate   = "release-wfok"
+		failGate = "release-wffail"
+	)
+	okProgram := env.createProgram("workflow-ok", gatedMarkerScript("wfok", okGate))
+	failProgram := env.createProgram("workflow-fail", gatedFailScript("wffail", failGate, 7))
 	env.createWorkflow("Program pipeline", okProgram, failProgram)
 
 	// ── 1. Exit 0 moves the issue to the step's next status ────────────────
 	okIssue := env.createIssue("Program step, exit zero")
-	markersBefore := env.markers()
+	markersBefore := env.markersWithPrefix("marker-wfok-")
+	env.openGate(okGate)
 	moved := env.setIssueStatus(okIssue, "in_progress")
 	if outcome, _ := moved["run_outcome"].(map[string]any); outcome == nil || outcome["target_type"] != "program" {
 		t.Fatalf("entering a program step must report the entry dispatch: %+v", moved)
@@ -255,12 +308,13 @@ func TestProgramWorkflowStepsRealDaemonBashE2E(t *testing.T) {
 	if !strings.Contains(fmt.Sprintf("%v", resultMap(final)["stdout"]), "wfok_OK:"+env.fixtureToken) {
 		t.Fatalf("real Bash did not read the fixture: %+v", resultMap(final))
 	}
-	if got := env.markers(); got != markersBefore+1 {
+	if got := env.markersWithPrefix("marker-wfok-"); got != markersBefore+1 {
 		t.Fatalf("the entry must start exactly one Bash process: before=%d after=%d", markersBefore, got)
 	}
 	if got := env.issueStatus(okIssue); got != "in_review" {
 		t.Fatalf("issue status = %q, want the step's next status in_review", got)
 	}
+	env.resultCommentFor(okIssue, runID)
 	if got := env.countResultComments(okIssue, runID); got != 1 {
 		t.Fatalf("result comments for the run = %d, want 1", got)
 	}
@@ -291,12 +345,18 @@ func TestProgramWorkflowStepsRealDaemonBashE2E(t *testing.T) {
 	if runs := env.workflowRuns(okIssue); len(runs) != 2 {
 		t.Fatalf("runs = %+v, want the settled run and one chained run", runs)
 	}
+	// Fence the chained entry before releasing its gate so the later steps
+	// can reuse the same Programs without moving this Issue again.
+	env.setIssueStatus(okIssue, "todo")
 
 	// ── 2. A chained step's non-zero exit sends the issue back ─────────────
 	// in_progress runs the exit-0 Program and moves the issue to in_review,
 	// whose Program exits 7 and sends it back to in_progress.
 	failIssue := env.createIssue("Program step, exit seven")
 	env.setIssueStatus(failIssue, "in_progress")
+	env.waitForEntryStatus(failIssue, "in_review")
+	env.closeGate(okGate)
+	env.openGate(failGate)
 	failEntry := env.waitForEntryOutcome(failIssue, "in_review", "applied")
 	failRunID, _ := failEntry["run_id"].(string)
 	failFinal := env.waitForTerminalRun(failRunID)

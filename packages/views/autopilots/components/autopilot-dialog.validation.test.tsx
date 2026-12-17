@@ -15,7 +15,15 @@ const mockCreateAutopilot = vi.hoisted(() => vi.fn());
 const mockCreateTrigger = vi.hoisted(() => vi.fn());
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
-vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ name: "Acme" }) }));
+vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ name: "Acme" }),
+  useWorkspacePaths: () => ({ settings: () => "/acme/settings" }),
+}));
+
+vi.mock("@multica/core/programs", () => ({
+  usePrograms: () => ({ programs: [], total: 0 }),
+  useProgram: () => ({ data: undefined, isLoading: false }),
+}));
 
 vi.mock("@multica/core/workspace/queries", () => ({
   agentListOptions: (wsId: string) => ({
@@ -118,7 +126,7 @@ function renderCreateDialog() {
 }
 
 const createButton = () => screen.getByRole("button", { name: "Create autopilot" });
-const assigneeTrigger = () => screen.getByRole("button", { name: /Select agent or squad/ });
+const assigneeTrigger = () => screen.getByRole("button", { name: /Select agent, squad or program/ });
 
 describe("AutopilotDialog required-field feedback", () => {
   beforeEach(() => {
@@ -154,7 +162,7 @@ describe("AutopilotDialog required-field feedback", () => {
     await user.click(createButton());
 
     expect(
-      await screen.findByText("Choose the agent or squad that will run this autopilot."),
+      await screen.findByText("Choose the agent, squad or program that will run this autopilot."),
     ).toBeInTheDocument();
     // The title error clears itself the moment the field is filled — no second
     // submit needed to retire an error the user has already fixed.
@@ -171,14 +179,14 @@ describe("AutopilotDialog required-field feedback", () => {
 
     await user.type(screen.getByLabelText("title"), "Daily digest");
     await user.click(createButton());
-    await screen.findByText("Choose the agent or squad that will run this autopilot.");
+    await screen.findByText("Choose the agent, squad or program that will run this autopilot.");
 
     await user.click(assigneeTrigger());
     await user.click(await screen.findByRole("button", { name: /Scout/ }));
 
     await waitFor(() => {
       expect(
-        screen.queryByText("Choose the agent or squad that will run this autopilot."),
+        screen.queryByText("Choose the agent, squad or program that will run this autopilot."),
       ).not.toBeInTheDocument();
     });
 

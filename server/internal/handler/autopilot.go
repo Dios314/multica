@@ -187,6 +187,11 @@ type AutopilotRunResponse struct {
 	TriggerPayload any     `json:"trigger_payload"`
 	Result         any     `json:"result"`
 	CreatedAt      string  `json:"created_at"`
+	// ProgramRun is the linked Program Run of a Program Autopilot occurrence.
+	// It is absent for Agent and Squad autopilots, and for an occurrence whose
+	// Program Run the caller may not read — the intersection of Autopilot read
+	// rights and Program Run read rights applies.
+	ProgramRun *autopilotProgramRunResponse `json:"program_run,omitempty"`
 }
 
 // ── Converters ──────────────────────────────────────────────────────────────
@@ -894,7 +899,7 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 		assigneeType = *req.AssigneeType
 	}
 	if !isValidAutopilotAssigneeType(assigneeType) {
-		writeError(w, http.StatusBadRequest, "assignee_type must be agent or squad")
+		writeError(w, http.StatusBadRequest, "assignee_type must be agent, squad or program")
 		return
 	}
 	projectID, ok := h.parseAutopilotProjectID(w, r, req.ProjectID, wsUUID)
@@ -932,7 +937,7 @@ func (h *Handler) CreateAutopilot(w http.ResponseWriter, r *http.Request) {
 	// Keep save-time readiness validation in the same transaction as the
 	// insert. The assignment lock serializes this path with Runtime teardown,
 	// so an active Autopilot cannot slip in after teardown's pause sweep.
-	if !h.validateAutopilotAssigneeForSave(w, r, qtx, assigneeType, assigneeUUID, wsUUID, true) {
+	if !h.validateAutopilotAssigneeForSave(w, r, qtx, assigneeType, assigneeUUID, wsUUID, projectID, true) {
 		return
 	}
 
@@ -1166,7 +1171,7 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 			nextType = *req.AssigneeType
 		}
 		if !isValidAutopilotAssigneeType(nextType) {
-			writeError(w, http.StatusBadRequest, "assignee_type must be agent or squad")
+			writeError(w, http.StatusBadRequest, "assignee_type must be agent, squad or program")
 			return
 		}
 		if idSent {
@@ -1243,7 +1248,7 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	}
 	validateAssignee := typeSent || idSent || (req.Status != nil && *req.Status == "active")
 	if validateAssignee && !h.validateAutopilotAssigneeForSave(
-		w, r, qtx, nextType, nextID, prev.WorkspaceID, nextStatus == "active",
+		w, r, qtx, nextType, nextID, prev.WorkspaceID, params.ProjectID, nextStatus == "active",
 	) {
 		return
 	}
@@ -1876,17 +1881,23 @@ func isAllowedWebhookProvider(p string) bool {
 
 func isValidAutopilotAssigneeType(t string) bool {
 	switch t {
-	case "agent", "squad":
+	case "agent", "squad", "program":
 		return true
 	default:
 		return false
 	}
 }
 
-// validateAutopilotAssigneeForSave checks that the assignee (agent or squad)
-// exists in the given workspace and, when requireRuntime is true, that its
-// effective Agent has a Runtime. It takes assignment locks through q so active
-// saves and the caller's Autopilot write are serialized with Runtime teardown.
+// validateAutopilotAssigneeForSave checks that the assignee (agent, squad or
+// program) exists in the given workspace and, when requireRuntime is true, that
+// its effective Agent has a Runtime. It takes assignment locks through q so
+// active saves and the caller's Autopilot write are serialized with Runtime
+// teardown.
+//
+// A Program assignee needs no Agent runtime at all: it is validated through the
+// same Program authority checks the Issue path uses (workspace Program the
+// writer can discover, not disabled, one unambiguous approved local_directory,
+// daemon and principal authority, pinned version integrity).
 //
 // At dispatch time the same checks (resolveAutopilotLeader + AgentReadiness)
 // run again — they live there to handle "leader was online at save time but
@@ -1898,7 +1909,7 @@ func (h *Handler) validateAutopilotAssigneeForSave(
 	r *http.Request,
 	q *db.Queries,
 	assigneeType string,
-	assigneeID, workspaceID pgtype.UUID,
+	assigneeID, workspaceID, projectID pgtype.UUID,
 	requireRuntime bool,
 ) bool {
 	switch assigneeType {
@@ -1963,8 +1974,25 @@ func (h *Handler) validateAutopilotAssigneeForSave(
 			return false
 		}
 		return true
+	case "program":
+		// No Agent runtime, no script and no instruction-based routing is
+		// stored: the Autopilot keeps an optional description only, and the
+		// Run executes the Program's own pinned bytes.
+		if !projectID.Valid {
+			writeError(w, http.StatusUnprocessableEntity, "a program autopilot needs a project with one approved local directory")
+			return false
+		}
+		_, _, _, err := h.validateProgramExecutionReadiness(r.Context(), q, r, util.UUIDToString(workspaceID), projectID, assigneeID)
+		if err != nil {
+			if writeProgramHTTPErr(w, err) {
+				return false
+			}
+			writeError(w, http.StatusInternalServerError, "failed to verify program authority")
+			return false
+		}
+		return true
 	default:
-		writeError(w, http.StatusBadRequest, "assignee_type must be agent or squad")
+		writeError(w, http.StatusBadRequest, "assignee_type must be agent, squad or program")
 		return false
 	}
 }
@@ -2399,6 +2427,15 @@ func (h *Handler) ListAutopilotRuns(w http.ResponseWriter, r *http.Request) {
 		// full payload from GetAutopilotRun.
 		resp[i] = runToResponseSlim(run)
 	}
+	if hidden, ok := h.requestHiddenProjects(w, r, workspaceID); ok {
+		programRuns := h.loadAutopilotProgramRuns(r.Context(), autopilot.WorkspaceID, hidden, runs)
+		for i := range resp {
+			if programRun, found := programRuns[resp[i].ID]; found {
+				linked := programRun
+				resp[i].ProgramRun = &linked
+			}
+		}
+	}
 	total, err := h.Queries.CountAutopilotRuns(r.Context(), autopilot.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to count runs")
@@ -2439,7 +2476,15 @@ func (h *Handler) GetAutopilotRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, runToResponse(run))
+	resp := runToResponse(run)
+	if hidden, ok := h.requestHiddenProjects(w, r, workspaceID); ok {
+		programRuns := h.loadAutopilotProgramRuns(r.Context(), autopilot.WorkspaceID, hidden, []db.AutopilotRun{run})
+		if programRun, found := programRuns[resp.ID]; found {
+			linked := programRun
+			resp.ProgramRun = &linked
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // ── Manual trigger ──────────────────────────────────────────────────────────

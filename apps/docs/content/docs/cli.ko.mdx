@@ -641,3 +641,5 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 - [인증과 토큰](/auth-tokens) — PAT 생성, 갱신, 취소를 알아봅니다.
 - [문제 해결](/troubleshooting) — 명령 오류와 실행이 시작되지 않는 문제를 해결합니다.
 - [에이전트 생성 및 설정](/agents-create) — `agent create` 각 필드의 전체 의미를 알아봅니다.
+
+`autopilot create`와 `autopilot update`는 `--program-id <uuid>`(Program의 정규 UUID, `--agent`, `--squad`, `--squad-id`와 상호 배타)도 받습니다. 두 명령은 저장된 담당자 유형과 ID를 출력하며, UUID가 아닌 값은 요청 전에 거부됩니다.

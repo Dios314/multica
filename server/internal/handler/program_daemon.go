@@ -497,7 +497,7 @@ func (h *Handler) tryClaimProgramRunInWorkspace(ctx context.Context, authInfo pr
 			if err := tx.Commit(ctx); err != nil {
 				return ClaimProgramRunResponse{}, false, err
 			}
-			if settled && locked.IssueID.Valid {
+			if settled && programRunNeedsAfterSettle(locked.IssueID, locked.SourceKind) {
 				h.afterProgramRunSettled(ctx, authInfo.wsUUID, locked.ID)
 			}
 			if !granted {
@@ -618,7 +618,7 @@ func (h *Handler) tryClaimProgramRunInWorkspace(ctx context.Context, authInfo pr
 			}
 			return grant, true, nil
 		}
-		if settled && run.IssueID.Valid {
+		if settled && programRunNeedsAfterSettle(run.IssueID, run.SourceKind) {
 			settledIssueRunIDs = append(settledIssueRunIDs, run.ID)
 		}
 		if !settled {
@@ -1169,7 +1169,7 @@ func (h *Handler) StartProgramRun(w http.ResponseWriter, r *http.Request) {
 		})
 		_ = markProgramWorkflowEntryPendingInTx(ctx, qtx, authInfo.wsUUID, locked.ID)
 		_ = tx.Commit(ctx)
-		if locked.IssueID.Valid {
+		if programRunNeedsAfterSettle(locked.IssueID, locked.SourceKind) {
 			h.afterProgramRunSettled(ctx, authInfo.wsUUID, locked.ID)
 		}
 		writeProgramJSONError(w, http.StatusConflict, "program_disabled", "program was disabled before start")
@@ -1193,7 +1193,7 @@ func (h *Handler) StartProgramRun(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = markProgramWorkflowEntryPendingInTx(ctx, qtx, authInfo.wsUUID, locked.ID)
 		_ = tx.Commit(ctx)
-		if locked.IssueID.Valid && reason != "issue_deleted" {
+		if programRunNeedsAfterSettle(locked.IssueID, locked.SourceKind) && reason != "issue_deleted" {
 			h.afterProgramRunSettled(ctx, authInfo.wsUUID, locked.ID)
 		}
 		writeProgramJSONError(w, http.StatusConflict, reason, "issue scope or assignment changed before start")
@@ -1367,7 +1367,7 @@ func (h *Handler) HeartbeatProgramRun(w http.ResponseWriter, r *http.Request) {
 		})
 		_ = markProgramWorkflowEntryPendingInTx(ctx, qtx, authInfo.wsUUID, locked.ID)
 		_ = tx.Commit(ctx)
-		if locked.IssueID.Valid {
+		if programRunNeedsAfterSettle(locked.IssueID, locked.SourceKind) {
 			h.afterProgramRunSettled(ctx, authInfo.wsUUID, locked.ID)
 		}
 		writeJSON(w, http.StatusOK, HeartbeatProgramRunResponse{
@@ -1605,7 +1605,7 @@ func (h *Handler) SubmitProgramRunResult(w http.ResponseWriter, r *http.Request)
 		})
 		_ = markProgramWorkflowEntryPendingInTx(ctx, qtx, authInfo.wsUUID, locked.ID)
 		_ = tx.Commit(ctx)
-		if locked.IssueID.Valid {
+		if programRunNeedsAfterSettle(locked.IssueID, locked.SourceKind) {
 			h.afterProgramRunSettled(ctx, authInfo.wsUUID, locked.ID)
 		}
 		writeProgramJSONError(w, http.StatusConflict, "lease_expired", "run lease or deadline has expired")
@@ -1712,7 +1712,7 @@ func (h *Handler) SubmitProgramRunResult(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to commit result settlement")
 		return
 	}
-	if settled.IssueID.Valid {
+	if programRunNeedsAfterSettle(settled.IssueID, settled.SourceKind) {
 		h.afterProgramRunSettled(ctx, authInfo.wsUUID, settled.ID)
 	}
 

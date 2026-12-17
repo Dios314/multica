@@ -658,3 +658,5 @@ It runs entirely through your authenticated CLI and grants no access of its own 
 - [Authentication and tokens](/auth-tokens) — creating, renewing, and revoking PATs.
 - [Troubleshooting](/troubleshooting) — diagnosing command errors and runs that never start.
 - [Create and configure an agent](/agents-create) — the full semantics of every `agent create` field.
+
+`autopilot create` and `autopilot update` also accept `--program-id <uuid>` (canonical Program UUID, mutually exclusive with `--agent`, `--squad` and `--squad-id`). Both commands print the stored assignee type and ID; a non-UUID value is rejected before any request.

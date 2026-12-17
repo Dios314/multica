@@ -649,3 +649,5 @@ Ela executa inteiramente pela sua CLI autenticada e não concede nenhum acesso p
 - [Autenticação e tokens](/auth-tokens) — criação, renovação e revogação de PATs.
 - [Solução de problemas](/troubleshooting) — diagnóstico de erros de comando e execuções que não iniciam.
 - [Criar e configurar um agente](/agents-create) — a semântica completa de cada campo de `agent create`.
+
+`autopilot create` e `autopilot update` também aceitam `--program-id <uuid>` (UUID canônico do Program, mutuamente exclusivo com `--agent`, `--squad` e `--squad-id`). Ambos os comandos imprimem o tipo e o ID do responsável armazenado; um valor que não seja UUID é rejeitado antes de qualquer requisição.

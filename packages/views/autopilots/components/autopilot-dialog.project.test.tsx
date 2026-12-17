@@ -18,7 +18,15 @@ const mockCreateAutopilot = vi.hoisted(() => vi.fn());
 const mockUpdateAutopilot = vi.hoisted(() => vi.fn());
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
-vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ name: "Acme" }) }));
+vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ name: "Acme" }),
+  useWorkspacePaths: () => ({ settings: () => "/acme/settings" }),
+}));
+
+vi.mock("@multica/core/programs", () => ({
+  usePrograms: () => ({ programs: [], total: 0 }),
+  useProgram: () => ({ data: undefined, isLoading: false }),
+}));
 
 vi.mock("@multica/core/workspace/queries", () => ({
   agentListOptions: (wsId: string) => ({
@@ -272,12 +280,13 @@ describe("AutopilotDialog project section", () => {
     await user.click(saveButton());
 
     await waitFor(() => expect(mockUpdateAutopilot).toHaveBeenCalledTimes(1));
+    // A Run only autopilot neither shows nor submits subscribers, so the
+    // stored rows stay intact for the next Create issue save (AC18).
     expect(mockUpdateAutopilot.mock.calls[0]?.[0]).toEqual({
       id: AUTOPILOT_ID,
       description: "Steps",
       project_id: "proj-1",
       execution_mode: "run_only",
-      subscribers: [],
     });
   });
 

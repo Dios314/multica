@@ -152,7 +152,10 @@
     "skipped_group": {
       "label": "已跳過",
       "summary": "{{count}} 條跳過的執行"
-    }
+    },
+    "program_started": "開始 {{time}}",
+    "program_finished": "結束 {{time}}",
+    "program_duration": "耗時 {{ms}} 毫秒"
   },
   "webhook_payload": {
     "label": "Webhook 事件：",
@@ -321,7 +324,7 @@
     "toast_update_failed": "更新自動化失敗",
     "section_assignee": "執行方",
     "select_agent": "選擇 AI 代理",
-    "select_assignee": "選擇 AI 代理或小隊",
+    "select_assignee": "選擇智能體、小隊或程式",
     "section_project": "關聯專案",
     "project_hint": "同時決定執行時的執行環境 —— 該專案的倉庫或本地目錄",
     "no_project": "不關聯專案",
@@ -365,7 +368,7 @@
     "schedule_empty": "還沒有時間表——這個自動化只在手動觸發時執行。",
     "schedule_add": "新增時間表",
     "error_title_required": "請填寫自動化名稱。",
-    "error_assignee_required": "請選擇執行該自動化的 AI 代理或小隊。",
+    "error_assignee_required": "選擇將執行此自動化的智能體、小隊或程式。",
     "output_modes": {
       "create_issue": {
         "label": "建立任務",
@@ -392,7 +395,13 @@
     "event_filter_condition_value_placeholder": "例如 main",
     "event_filter_condition_values_placeholder": "main, release",
     "event_filter_condition_ignore_case": "忽略大小寫",
-    "event_filter_condition_all": "且本文符合全部條件"
+    "event_filter_condition_all": "且本文符合全部條件",
+    "program_description_label": "說明",
+    "program_description_hint": "選用——不會被執行",
+    "program_description_placeholder": "關於此自動化的選用備註",
+    "program_preview_label": "已儲存腳本（唯讀）",
+    "program_preview_unavailable": "你無法讀取此程式的原始碼。",
+    "program_open_link": "開啟程式"
   },
   "schedule_editor": {
     "time_label": "時間",
@@ -483,11 +492,12 @@
   "agent_picker": {
     "filter_placeholder": "篩選 AI 代理或小隊...",
     "select_agent": "選擇 AI 代理",
-    "select_assignee": "選擇 AI 代理或小隊",
+    "select_assignee": "選擇智能體、小隊或程式",
     "agents_group": "AI 代理",
     "squads_group": "小隊",
     "agent_runtime_required": "請先為該 AI 代理繫結執行時",
-    "squad_runtime_required": "請先為該小隊的負責人繫結執行時"
+    "squad_runtime_required": "請先為該小隊的負責人繫結執行時",
+    "programs_group": "程式"
   },
   "timezone_picker": {
     "search_placeholder": "搜尋時區..."

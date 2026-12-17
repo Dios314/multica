@@ -152,7 +152,10 @@
       "summary": "{{count}} пропущенных запусков"
     },
     "stop": "Остановить запуск",
-    "stop_failed": "Не удалось остановить запуск."
+    "stop_failed": "Не удалось остановить запуск.",
+    "program_started": "Запуск {{time}}",
+    "program_finished": "Завершено {{time}}",
+    "program_duration": "Заняло {{ms}} мс"
   },
   "webhook_payload": {
     "label": "Событие вебхука:",
@@ -324,7 +327,7 @@
     "toast_update_failed": "Не удалось обновить автопилот",
     "section_assignee": "Исполнитель",
     "select_agent": "Выбрать агента",
-    "select_assignee": "Выбрать агента или команду",
+    "select_assignee": "Выберите агента, отряд или программу",
     "section_project": "Проект",
     "project_hint": "Также задаёт, где выполняются запуски — репозиторий проекта или локальная директория",
     "no_project": "Нет проекта",
@@ -368,7 +371,7 @@
     "schedule_empty": "Нет расписания — этот автопилот запускается только вручную.",
     "schedule_add": "Добавить расписание",
     "error_title_required": "Введите название для этого автопилота.",
-    "error_assignee_required": "Выберите агента или команду, которые будут выполнять этот автопилот.",
+    "error_assignee_required": "Выберите агента, отряд или программу, который будет выполнять этот автопилот.",
     "output_modes": {
       "create_issue": {
         "label": "Создавать задачу",
@@ -395,7 +398,13 @@
     "event_filter_condition_value_placeholder": "например, main",
     "event_filter_condition_values_placeholder": "main, release",
     "event_filter_condition_ignore_case": "Без учёта регистра",
-    "event_filter_condition_all": "И содержимое соответствует всем условиям"
+    "event_filter_condition_all": "И содержимое соответствует всем условиям",
+    "program_description_label": "Описание",
+    "program_description_hint": "Необязательно — никогда не выполняется",
+    "program_description_placeholder": "Необязательная заметка об этом автопилоте",
+    "program_preview_label": "Сохранённый скрипт (только чтение)",
+    "program_preview_unavailable": "Вы не можете прочитать исходный код этой программы.",
+    "program_open_link": "Открыть программу"
   },
   "schedule_editor": {
     "time_label": "Время",
@@ -486,11 +495,12 @@
   "agent_picker": {
     "filter_placeholder": "Фильтр агентов или команд...",
     "select_agent": "Выбрать агента",
-    "select_assignee": "Выбрать агента или команду",
+    "select_assignee": "Выберите агента, отряд или программу",
     "agents_group": "Агенты",
     "squads_group": "Команды",
     "agent_runtime_required": "Привяжите среду выполнения перед выбором этого агента",
-    "squad_runtime_required": "Привяжите среду выполнения к лидеру этой команды перед выбором"
+    "squad_runtime_required": "Привяжите среду выполнения к лидеру этой команды перед выбором",
+    "programs_group": "Программы"
   },
   "timezone_picker": {
     "search_placeholder": "Поиск часового пояса..."
