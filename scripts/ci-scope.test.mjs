@@ -90,7 +90,7 @@ for (const [name, files, selected] of [
   ["Composio OpenAPI snapshot", ["server/pkg/composio/composiotest/openapi-v3.1.json"], ["backend", "runtime", "scripts", "e2e"]],
   ["CI configuration", [".github/ci-paths.json"], Object.keys(filters)],
 ]) {
-  test(`PR and main select only affected scopes: ${name}`, () => {
+  test(`PRs and pushes select only affected scopes: ${name}`, () => {
     for (const event of ["pull_request", "push"]) {
       const outputs = decideScopes(event, filterFiles(files));
       assert.equal(outputs.full, "false");
@@ -216,9 +216,21 @@ test("no gated job or shared quality step continues past a failure", () => {
   assert.doesNotMatch(action, /continue-on-error:/);
 });
 
-// A push only checks the paths it changed, so a main run that is cancelled or
+test("CI, mobile and migration checks cover pushes and PRs on both integration branches", () => {
+  for (const name of ["ci.yml", "mobile-verify.yml", "migration-numbers.yml"]) {
+    const source = readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+    const triggers = source.split("\non:\n")[1].split(/\n\S/)[0];
+    for (const event of ["push", "pull_request"]) {
+      const block = triggers.split(`  ${event}:\n`)[1]?.split(/\n  \S/)[0] ?? "";
+      const branches = field(block, /^    branches: \[([^\]]+)\]/m);
+      assert.deepEqual(branches.split(/,\s*/).sort(), ["dev", "main"], `${name} ${event}`);
+    }
+  }
+});
+
+// A push only checks the paths it changed, so a run that is cancelled or
 // left pending behind a newer push skips its commit for good.
-test("path-filtered workflows never cancel or supersede a main run", () => {
+test("path-filtered workflows never cancel or supersede a push run", () => {
   for (const name of ["ci.yml", "mobile-verify.yml"]) {
     const source = readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
     const block = field(source, /^concurrency:\n((?:  .+\n)+)/m);

@@ -2,15 +2,15 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   schedule:
     - cron: "23 3 * * *"
   workflow_dispatch:
 
 # Only a PR's runs supersede each other. A push filters paths against the
-# commit just before it, so a cancelled main run's scope is never re-checked
+# commit just before it, so a cancelled push run's scope is never re-checked
 # and a breaking commit lands green (MUL-8798). A shared group is not enough
 # either: with cancel-in-progress off, a new run still cancels a pending one,
 # so every non-PR run gets its own group.
@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # PRs and main pushes use the same paths. Scheduled/manual runs validate all
+  # PRs and branch pushes use the same paths. Scheduled/manual runs validate all
   # scopes, including platform stress tests, without charging every merge for them.
   changes:
     runs-on: ubuntu-latest
@@ -141,7 +141,7 @@ jobs:
       # every run publish a fresh one and `restore-keys` falls back to the most
       # recent prefix match. Each frontend worker runs a disjoint task set, so
       # it gets its own prefix rather than racing to save one key.
-      # GitHub scopes caches by branch: a PR reads main's entries (so unchanged
+      # GitHub scopes caches by branch: a PR reads its base branch's entries (so unchanged
       # tasks hit on the first push) and writes its own (so re-pushes hit too).
       - name: Restore turbo cache
         uses: actions/cache@v6
@@ -153,7 +153,7 @@ jobs:
 
       # turbo's build outputs leave out .next/cache, so on a turbo miss `next
       # build` used to start cold and finish last, after every typecheck and
-      # lint. Read the Next.js cache e2e publishes from main (same app, same
+      # lint. Read the Next.js cache e2e publishes on pushes (same app, same
       # path); this job never saves one, so it adds no cache storage.
       - name: Restore Next.js build cache
         uses: actions/cache/restore@v6
@@ -406,8 +406,8 @@ jobs:
       # next build otherwise starts cold every run ("No build cache found").
       # Each run restores the newest entry with this prefix. The entry is
       # ~350 MB and the repository's cache storage is already at its limit,
-      # so only pushes to main publish one, the same policy as the Go build
-      # cache: a PR reads the latest main entry and recompiles what it changed.
+      # so only pushes publish one, the same policy as the Go build
+      # cache: a PR reads the latest base branch entry and recompiles what it changed.
       - name: Restore Next.js build cache
         uses: actions/cache/restore@v6
         with:
@@ -492,7 +492,7 @@ jobs:
   # Two entries now. The module cache is keyed by go.sum: immutable, saved on
   # a miss, never grows. The build cache is keyed by commit SHA with a prefix
   # fallback, so each run starts from the newest entry and recompiles only
-  # what its change touched. Only pushes to main publish a build-cache entry;
+  # what its change touched. Only branch pushes publish a build-cache entry;
   # PR runs restore and leave, which keeps storage churn at one entry per
   # merge, the same shape as the turbo caches above. The key carries the
   # resolved Go version because `check-latest` floats across patch releases,
@@ -640,8 +640,8 @@ jobs:
             ! -newer "$RUNNER_TEMP/go-build-epoch" -exec rm -rf {} +
           du -sh ~/.cache/go-build
 
-      # Publishes from main only; see the job comment. `!cancelled()` so a red
-      # main still refreshes the objects for the next run, and the key step's
+      # Publishes on pushes only; see the job comment. `!cancelled()` so a red
+      # push still refreshes the objects for the next run, and the key step's
       # outcome so a run that never reached Go does not save an empty entry
       # under a half-formed key.
       - name: Save Go build cache
@@ -946,7 +946,7 @@ jobs:
       # from main. Those copies kept the repository's cache storage over its
       # limit, main's entry was evicted, and this job then compiled everything
       # cold (MUL-11261). Same policy as the Linux Go caches now: every run
-      # restores, only pushes to main save. The entry is keyed like setup-go's,
+      # restores, only pushes save. The entry is keyed like setup-go's,
       # by Go version and go.sum, so it holds the dependency objects that make
       # up most of a cold build.
       - name: Resolve Go cache paths
@@ -1206,7 +1206,7 @@ jobs:
         # separate binary, so it is not joined with the pkg/agent step.
         run: go test -race ./pkg/agent -v -run 'TestCursorBackground|TestCaptureCursorBackground' -count=1 -timeout=5m
 
-      # Publishes from main only; see "Restore Go caches". Only after every
+      # Publishes on pushes only; see "Restore Go caches". Only after every
       # step passed: the key is immutable, so an entry saved from a run that
       # stopped early would stay incomplete until go.sum or Go changes.
       - name: Save Go caches
@@ -1306,7 +1306,7 @@ jobs:
   image-budget:
     # Soft gate against the 21.7MB of raw PNG/JPG that MUL-6352 cleared out:
     # a bitmap added or grown past 300KB fails until the PR description says
-    # why. Pull requests only — a push to main has no description to read,
+    # why. Pull requests only — a push has no description to read,
     # and the branch it came from was already checked.
     needs: changes
     if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.images == 'true' }}

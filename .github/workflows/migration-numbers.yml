@@ -1,27 +1,27 @@
 name: Migration numbers
 
-# A PR's CI checks migration numbers only against the main it was pushed onto.
-# When main later gains a migration with the same number, nothing conflicts
-# textually and the PR stays green; merging it turns main red (MUL-9832).
+# A PR's CI checks migration numbers only against its base at the time of the push.
+# When the base later gains a migration with the same number, nothing conflicts
+# textually and the PR stays green; merging it breaks the base branch (MUL-9832).
 # Pull requests get the check as usual; every push that adds migrations to
-# main re-checks all open PRs and posts the result as a commit status on each
+# a branch re-checks its open PRs and posts the result as a commit status on each
 # PR head, so a stale green turns red before anyone merges it.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - "server/migrations/**"
       - "scripts/check-migration-numbers.mjs"
       - ".github/workflows/migration-numbers.yml"
   push:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - "server/migrations/**"
   workflow_dispatch:
 
-# A newer main supersedes an older sweep: it re-checks every open PR anyway.
+# Only supersede an older sweep of the same branch.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || 'open-prs' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -38,25 +38,25 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      - name: Check against the latest main
+      - name: Check against the latest target branch
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/check-migration-numbers.mjs --base origin/main --head "$HEAD_SHA"
+        run: node scripts/check-migration-numbers.mjs --base "origin/$GITHUB_BASE_REF" --head "$HEAD_SHA"
 
   open-prs:
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
       statuses: write
     steps:
-      # Runs main's script only. PR heads are read as git trees, never
+      # Runs the target branch's script only. PR heads are read as git trees, never
       # checked out or executed, so the write token never meets PR code.
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: main
+          ref: ${{ github.ref }}
           fetch-depth: 0
           filter: blob:none
 
@@ -64,7 +64,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh pr list --repo "$GITHUB_REPOSITORY" --base main --state open --limit 2000 \
+          gh pr list --repo "$GITHUB_REPOSITORY" --base "$GITHUB_REF_NAME" --state open --limit 2000 \
             --json number --jq '.[].number' > "$RUNNER_TEMP/prs.txt"
           echo "$(wc -l < "$RUNNER_TEMP/prs.txt") open PRs"
           sed 's|.*|+refs/pull/&/head:refs/remotes/pull/&|' "$RUNNER_TEMP/prs.txt" \
@@ -75,8 +75,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          base=$(git rev-parse origin/main)
-          context="Migration numbers vs latest main"
+          base=$(git rev-parse "origin/$GITHUB_REF_NAME")
+          context="Migration numbers vs latest $GITHUB_REF_NAME"
           passed=0
           failed=0
           posted=0
@@ -88,7 +88,7 @@ jobs:
             [ -n "$(git diff --name-only --no-renames "$base...$head" -- server/migrations/)" ] || continue
 
             code=0
-            result=$(node scripts/check-migration-numbers.mjs --base origin/main --head "$head" --json) || code=$?
+            result=$(node scripts/check-migration-numbers.mjs --base "origin/$GITHUB_REF_NAME" --head "$head" --json) || code=$?
             case "$code" in
               0) state=success ;;
               1) state=failure ;;
@@ -126,6 +126,6 @@ jobs:
             fi
             sleep 1
           done < "$RUNNER_TEMP/prs.txt"
-          echo "Checked against main@${base:0:9}: $passed PR(s) clear, $failed PR(s) need a renumber; posted $posted status change(s), $errors failed" \
+          echo "Checked against $GITHUB_REF_NAME@${base:0:9}: $passed PR(s) clear, $failed PR(s) need a renumber; posted $posted status change(s), $errors failed" \
             | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$errors" -eq 0 ]
