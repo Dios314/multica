@@ -101,6 +101,9 @@ func newViewWriteServer(t *testing.T) *viewWriteServer {
 			write(s.view)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/issue-view-preferences":
 			write(s.sidebar)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/programs":
+			// Actor-name resolution lists workspace Programs; this suite has none.
+			write(map[string]any{"programs": []any{}, "total": 0})
 		case r.Method == http.MethodPost || r.Method == http.MethodPatch || r.Method == http.MethodPut || r.Method == http.MethodDelete:
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)

@@ -111,6 +111,7 @@
   "mention": {
     "group_users": "メンバー",
     "group_agents": "エージェント",
+    "group_programs": "Program",
     "group_recent_mentions": "最近",
     "group_issues": "タスク",
     "group_projects": "プロジェクト",
@@ -118,6 +119,7 @@
     "all_members": "すべてのメンバー",
     "agent_badge": "エージェント",
     "squad_badge": "スクワッド",
+    "program_badge": "Program",
     "searching": "検索中...",
     "no_results": "結果なし",
     "group_current": "現在のページ",

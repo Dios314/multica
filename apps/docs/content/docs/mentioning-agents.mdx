@@ -100,6 +100,10 @@ When an agent mentions itself on the issue its current run belongs to, the comme
 
 Agents can @-mention other agents in their replies. When A @-mentions B and B @-mentions A back, the system merges duplicate runs at the same moment, but it does not decide whether the collaboration should end. Write when to stop into the agent instructions.
 
+## Mentioning a Program
+
+To invoke an enabled workspace Bash **Program** from a comment without changing the assignee or status, insert its structured link `[@Name](mention://program/<uuid>)`. Plain `@Name` text, code blocks, descriptions, and `/note` comments never start a Program, and a Program is never invoked as an implicit reply target. Duplicate links to the same Program in one comment admit one Run; a Program-only comment suppresses implicit agent reply routing and returns per-target `trigger_outcomes` (`queued`, `coalesced`, or `blocked`). In the Web and desktop comment composers, type `@` and pick the Program from the **Programs** group; the composer inserts the structured link and shows whether each mentioned Program will start. The Program group is not offered in descriptions, docs or chat.
+
 ## Next steps
 
 - [Comments](/comments) — replies, resolving discussions, notifications, and subscriptions.

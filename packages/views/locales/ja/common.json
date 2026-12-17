@@ -144,5 +144,22 @@
   },
   "navigation": {
     "open_in_new_tab": "新しいタブで開く"
+  },
+  "program_result": {
+    "program": "Program",
+    "state_succeeded": "成功",
+    "state_failed": "失敗",
+    "state_cancelled": "キャンセル済み",
+    "state_expired": "期限切れ",
+    "state_unknown": "不明な状態",
+    "exit_code": "終了コード {{code}}",
+    "exit_none": "終了コードなし",
+    "exit_unavailable": "終了コードを利用できません",
+    "stdout": "標準出力",
+    "stderr": "標準エラー",
+    "stream_empty": "出力なし",
+    "stream_unavailable": "利用できません",
+    "truncated": "省略されました",
+    "body_unavailable": "この結果を読み取れませんでした。"
   }
 }

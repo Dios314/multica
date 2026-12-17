@@ -144,5 +144,22 @@
   },
   "navigation": {
     "open_in_new_tab": "在新標籤頁開啟"
+  },
+  "program_result": {
+    "program": "Program",
+    "state_succeeded": "成功",
+    "state_failed": "失敗",
+    "state_cancelled": "已取消",
+    "state_expired": "已過期",
+    "state_unknown": "未知狀態",
+    "exit_code": "結束代碼 {{code}}",
+    "exit_none": "無結束代碼",
+    "exit_unavailable": "結束代碼不可用",
+    "stdout": "標準輸出",
+    "stderr": "標準錯誤",
+    "stream_empty": "無輸出",
+    "stream_unavailable": "不可用",
+    "truncated": "已截斷",
+    "body_unavailable": "無法讀取該結果。"
   }
 }

@@ -101,6 +101,10 @@ Use `--no-start` when the assignment should record ownership without creating a 
 
 If an assignment or status change starts no run — for example because the issue is in `backlog` or the agent has no runtime — the command says why on stderr. When you pass `--no-start`, it prints a note on stderr only if the flag actually suppressed a run the change would otherwise have started (such as a workflow handoff to an agent), leaving other non-starting outcomes quiet. `issue batch update` shows the same note in its reason column.
 
+## Assign a Program
+
+You can also assign an issue to an enabled workspace Bash **Program** (`assignee_type: "program"`, `assignee_id: "<program-uuid>"`; via CLI, use `--to program:<uuid>` or `--to-id <uuid>`). Each effective change of assignee to a Program admits one Program Run against the issue's project's single approved local directory, without calling an AI model. Reassigning or clearing the assignee fences superseded pending runs, and each terminal run publishes one read-only result comment (`{"stdout","stderr","exitcode"}`) with separate `program_id` and `run_id` fields. In the Web and desktop apps, pick the Program from the assignee picker's **Programs** group; the picker submits the Program's UUID and never a same-named member or agent, and it lists only enabled Programs.
+
 ## Next steps
 
 - [@-mention agents in comments](/mentioning-agents) — handle a new question without changing the assignee.

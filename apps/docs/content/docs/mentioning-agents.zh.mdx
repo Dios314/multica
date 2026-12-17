@@ -100,6 +100,10 @@ import { SteerDemo } from "@/components/demos/steer-demo";
 
 智能体可以在自己的回复中 @其他智能体。A @ B、B 又 @ A 时，系统会合并同一时刻的重复执行，但不会判断这段协作该不该结束。什么时候停，要写进智能体指令。
 
+## 在评论中提及 Program
+
+如需在不修改负责人或状态的情况下通过评论触发工作区中已启用的 Bash **Program**，请插入结构化链接 `[@Name](mention://program/<uuid>)`。纯文本 `@Name`、代码块、任务描述以及 `/note` 评论都不会触发 Program，且 Program 永远不会作为隐式回复目标自动运行。单条评论中重复提及同一 Program 只会创建一次运行；仅包含 Program 提及的评论不会触发隐式智能体兜底回复，并在响应中返回每个目标的 `trigger_outcomes`（`queued`、`coalesced` 或 `blocked`）。 在 Web 与桌面的评论输入框中输入 `@` 并从 **Programs** 分组选择 Program；输入框会插入结构化链接，并显示每个被提及的 Program 是否会启动。描述、文档与聊天不提供 Program 分组。
+
 ## 接下来
 
 - [评论](/comments) — 回复、解决讨论、通知和订阅。

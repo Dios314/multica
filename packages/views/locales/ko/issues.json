@@ -1224,7 +1224,8 @@
       "recent_group": "최근",
       "members_group": "멤버",
       "agents_group": "에이전트",
-      "squads_group": "스쿼드"
+      "squads_group": "스쿼드",
+      "programs_group": "Program"
     },
     "start_date": {
       "trigger_label": "시작일",
@@ -1721,7 +1722,8 @@
       "member": "멤버",
       "project_lead": "프로젝트 리드",
       "creator": "태스크 작성자",
-      "project_lead_named": "{{name}} (프로젝트 리드)"
+      "project_lead_named": "{{name}} (프로젝트 리드)",
+      "program": "프로그램"
     },
     "settings": {
       "title": "워크플로",
@@ -1923,7 +1925,15 @@
       "ref_effect_none": "담당자 유지 · 실행 안 함",
       "ref_effect_run": "{{name}} · 바로 실행",
       "ref_effect_assign": "{{name}} · 담당자만 변경",
-      "ref_effect_lead": "{{name}} · 프로젝트별"
+      "ref_effect_lead": "{{name}} · 프로젝트별",
+      "effect_program": "프로그램 · 단계에 들어오면 실행",
+      "group_programs": "프로그램",
+      "program_disabled": "비활성화됨",
+      "program_version": "버전 {{version}}",
+      "program_unavailable": "이 프로그램은 사용할 수 없습니다.",
+      "program_source_forbidden": "이 프로그램의 소스는 읽을 수 없습니다.",
+      "program_preview_note": "저장된 프로그램의 읽기 전용 미리보기입니다.",
+      "unknown_handler": "이 단계의 핸들러({{type}})는 여기서 지원하지 않으므로 저장할 수 없습니다."
     },
     "columns": {
       "new_status": "새 상태…",
@@ -2207,5 +2217,50 @@
     "project_updated": "프로젝트가 업데이트되었습니다",
     "issue_moved": "이슈가 이동되었습니다",
     "issue_updated": "이슈가 업데이트되었습니다"
+  },
+  "programs": {
+    "title": "프로그램",
+    "description": "이 워크스페이스가 실행할 수 있는 저장된 Bash 프로그램과 그 실행 기록입니다.",
+    "create": "새 프로그램",
+    "search": "프로그램 검색",
+    "include_disabled": "비활성화 포함",
+    "column_name": "이름",
+    "column_version": "버전",
+    "column_state": "상태",
+    "column_id": "ID",
+    "column_digest": "다이제스트",
+    "version": "v{{version}}",
+    "disabled": "비활성화됨",
+    "enabled": "활성",
+    "actions": "프로그램 작업",
+    "open": "열기",
+    "edit": "편집",
+    "disable": "비활성화",
+    "empty": "아직 프로그램이 없습니다.",
+    "previous": "이전",
+    "next": "다음",
+    "created_toast": "“{{name}}”을(를) 만들었습니다",
+    "updated_toast": "“{{name}}”을(를) 저장했습니다",
+    "disabled_toast": "“{{name}}”을(를) 비활성화했습니다",
+    "write_error": "프로그램을 저장할 수 없습니다",
+    "write_description": "프로그램은 저장된 스크립트만 인자나 모델 없이 실행합니다.",
+    "field_description": "설명",
+    "field_script": "스크립트",
+    "script_unchanged": "비워 두면 저장된 스크립트를 유지합니다",
+    "cancel": "취소",
+    "save": "저장",
+    "detail_title": "프로그램",
+    "detail_description": "저장된 프로그램과 실행 기록의 읽기 전용 세부 정보입니다.",
+    "not_found": "이 프로그램은 사용할 수 없습니다.",
+    "runs_title": "실행 기록",
+    "runs_empty": "아직 실행 기록이 없습니다.",
+    "source_unavailable": "이 프로그램의 소스는 읽을 수 없습니다.",
+    "run_cancelled": "취소를 요청했습니다",
+    "cancel_run": "취소",
+    "exitcode": "종료 코드",
+    "no_exitcode": "없음",
+    "truncated": "… 생략됨",
+    "stream_stdout": "표준 출력",
+    "stream_stderr": "표준 오류"
   }
 }

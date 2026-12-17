@@ -9,7 +9,8 @@ import { agentListOptions, memberListOptions, squadListOptions } from "@multica/
 import { projectListOptions } from "@multica/core/projects/queries";
 import type { IssueWorkflow, IssueWorkflowStep } from "@multica/core/types";
 import { renderWithI18n } from "../test/i18n";
-import { HandoffFields, WorkflowHandoffForm } from "./handoff-form";
+import { programKeys } from "@multica/core/programs/queries";
+import { HandoffFields, WorkflowHandoffForm, savedHandoff } from "./handoff-form";
 
 const { mutateAsync } = vi.hoisted(() => ({ mutateAsync: vi.fn() }));
 
@@ -242,5 +243,132 @@ describe("WorkflowHandoffForm", () => {
       handler: { type: "squad", id: "squad-1" }, instructions: "Review the PR.",
       next_status_key: "done", back_status_key: "todo",
     });
+  });
+});
+
+describe("HandoffFields for a Program step", () => {
+  const PICKER = "Choose who to hand to";
+
+  function renderProgramFields(step: IssueWorkflowStep, onPatch = vi.fn()) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(agentListOptions("ws-1").queryKey, [] as never);
+    qc.setQueryData(memberListOptions("ws-1").queryKey, [] as never);
+    qc.setQueryData(squadListOptions("ws-1").queryKey, [] as never);
+    qc.setQueryData(programKeys.list("ws-1", { includeDisabled: true }), {
+      programs: [
+        { id: "prog-1", workspace_id: "ws-1", name: "Lint", description: "", kind: "bash", current_version: 3, revision: 2, disabled_at: null, created_at: "", updated_at: "" },
+        { id: "prog-2", workspace_id: "ws-1", name: "Retired", description: "", kind: "bash", current_version: 1, revision: 1, disabled_at: "2026-01-01T00:00:00Z", created_at: "", updated_at: "" },
+      ],
+      total: 2,
+    } as never);
+    qc.setQueryData(programKeys.detail("ws-1", "prog-1", true), {
+      id: "prog-1",
+      workspace_id: "ws-1",
+      name: "Lint",
+      description: "",
+      kind: "bash",
+      current_version: 3,
+      revision: 2,
+      disabled_at: null,
+      created_at: "",
+      updated_at: "",
+      source_sha256: "a".repeat(64),
+      source_bytes: 8,
+      script: "echo lint\n",
+    } as never);
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <HandoffFields step={step} workflow={WORKFLOW} canEdit onPatch={onPatch} />
+      </QueryClientProvider>,
+    );
+    return onPatch;
+  }
+
+  it("offers Programs in the handler picker and submits the stable id", async () => {
+    const onPatch = renderProgramFields({ status_key: "in_progress", handler: { type: "none" }, instructions: "" });
+    fireEvent.click(screen.getByRole("button", { name: PICKER }));
+    expect(await screen.findByText("Lint")).toBeTruthy();
+    fireEvent.click(screen.getByText("Lint"));
+    expect(onPatch).toHaveBeenCalledWith({ handler: { type: "program", id: "prog-1" } });
+  });
+
+  it("reopens a saved Program step with a read-only preview and no instructions or routes", async () => {
+    renderProgramFields({
+      status_key: "in_progress",
+      handler: { type: "program", id: "prog-1" },
+      instructions: "",
+      next_status_key: "in_review",
+      back_status_key: "todo",
+    });
+    expect(screen.getByRole("button", { name: PICKER }).textContent).toContain("Lint");
+    expect(await screen.findByText("echo lint")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("marks a disabled Program and refuses to select it", async () => {
+    const onPatch = renderProgramFields({ status_key: "in_progress", handler: { type: "none" }, instructions: "" });
+    fireEvent.click(screen.getByRole("button", { name: PICKER }));
+    const disabled = await screen.findByText("Retired");
+    expect(disabled).toBeTruthy();
+    fireEvent.click(disabled);
+    expect(onPatch).not.toHaveBeenCalled();
+  });
+
+  it("shows an unrepresentable handler safely and never offers a degraded save", async () => {
+    renderProgramFields({
+      status_key: "in_progress",
+      handler: { type: "none", unknown_type: "robot" },
+      instructions: "",
+    });
+    expect(screen.getByText(/not supported here/)).toBeTruthy();
+
+    // The form that owns saving refuses to write the degraded handler back.
+    mutateAsync.mockClear();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithI18n(
+      <QueryClientProvider client={qc}>
+        <WorkflowHandoffForm
+          workflow={{
+            ...WORKFLOW,
+            id: "wf-1",
+            workspace_id: "ws-1",
+            name: "Flow",
+            description: "",
+            is_default: false,
+            owner_id: null,
+            project_ids: [],
+            created_at: "",
+            updated_at: "",
+            steps: [
+              { status_key: "in_progress", handler: { type: "none", unknown_type: "robot" }, instructions: "" },
+              { status_key: "todo", handler: { type: "none" }, instructions: "" },
+              { status_key: "in_review", handler: { type: "none" }, instructions: "" },
+              { status_key: "done", handler: { type: "none" }, instructions: "" },
+            ],
+          }}
+          statusKey="in_progress"
+          canEdit
+        />
+      </QueryClientProvider>,
+    );
+    const save = screen.getByRole("button", { name: "Save" });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("keeps a Program step's routes and drops its text when saved", () => {
+    const saved = savedHandoff({
+      status_key: "in_progress",
+      handler: { type: "program", id: "prog-1" },
+      instructions: "echo pwned",
+      next_status_key: "in_review",
+      back_status_key: "todo",
+      route_by_instructions: true,
+    });
+    expect(saved.instructions).toBe("");
+    expect(saved.route_by_instructions).toBeUndefined();
+    expect(saved.next_status_key).toBe("in_review");
+    expect(saved.back_status_key).toBe("todo");
   });
 });

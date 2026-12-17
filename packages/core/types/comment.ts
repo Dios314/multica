@@ -3,7 +3,7 @@ export type CommentType = "comment" | "status_change" | "progress_update" | "sys
 // `system` is used by platform-generated rows (e.g. the parent-issue
 // child-done notification, MUL-2538). System rows carry a zero UUID for
 // author_id; render paths should branch on author_type rather than the UUID.
-export type CommentAuthorType = "member" | "agent" | "system";
+export type CommentAuthorType = "member" | "agent" | "system" | "program";
 
 export interface Reaction {
   id: string;
@@ -20,6 +20,14 @@ export interface Comment {
   issue_id: string;
   author_type: CommentAuthorType;
   author_id: string;
+  /** Present on server-authored Program result comments. */
+  program_id?: string;
+  /** Originating Program Run UUID (mirrors program_run_id on result comments). */
+  run_id?: string;
+  /** Links a trusted result comment to its originating Program Run. */
+  program_run_id?: string;
+  /** Structured server metadata outside the 3-key JSON comment body. */
+  program_result?: import("./program").ProgramResultMetadata;
   content: string;
   type: CommentType;
   parent_id: string | null;
@@ -86,8 +94,9 @@ export type CommentTriggerStatus =
   | "blocked";
 
 export interface CommentTriggerOutcome {
-  target_type: string; // "agent" | "squad"
+  target_type: string; // "agent" | "squad" | "program"
   target_id: string;
+  program_run_id?: string;
   status: CommentTriggerStatus | string;
   reason_code: string;
 }
@@ -95,7 +104,8 @@ export interface CommentTriggerOutcome {
 export type CommentTriggerSource =
   | "issue_assignee"
   | "mention_agent"
-  | "mention_squad_leader";
+  | "mention_squad_leader"
+  | "mention_program";
 
 export interface CommentTriggerPreviewAgent {
   id: string;
@@ -105,9 +115,17 @@ export interface CommentTriggerPreviewAgent {
   reason: string;
 }
 
+export interface CommentTriggerPreviewProgram {
+  id: string;
+  name: string;
+  source: CommentTriggerSource | string;
+  reason: string;
+}
+
 export interface CommentTriggerPreview {
   agents: CommentTriggerPreviewAgent[];
-  // Explicit @agent / @squad mentions that will NOT trigger if posted as-is
+  programs?: CommentTriggerPreviewProgram[];
+  // Explicit @agent / @squad / @program mentions that will NOT trigger if posted as-is
   // (MUL-4525 §2). Additive: older servers omit it.
   blocked?: CommentTriggerOutcome[];
 }

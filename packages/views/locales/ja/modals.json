@@ -88,7 +88,9 @@
     "toast_failed": "操作に失敗しました",
     "create_will_start": "作成後、{{name}} がすぐに作業を開始します。",
     "create_will_start_squad": "作成後、{{name}} のリーダーが内容を評価し、タスクの割り振りを開始します。",
-    "create_parked": "割り当て済み — バックログでは作業を開始しません。"
+    "create_parked": "割り当て済み — バックログでは作業を開始しません。",
+    "create_will_start_program": "作成後、Program {{name}} が 1 回実行されます。",
+    "create_program_blocked": "この Program は開始しません: {{reason}}"
   },
   "create_squad": {
     "title": "スクワッドを作成",

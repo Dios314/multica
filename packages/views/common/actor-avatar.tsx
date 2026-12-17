@@ -9,6 +9,7 @@ import {
   HoverCardContent,
 } from "@multica/ui/components/ui/hover-card";
 import { useActorName } from "@multica/core/workspace/hooks";
+import { useProgramName } from "@multica/core/programs";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { useAgentPresenceDetail } from "@multica/core/agents";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
@@ -84,7 +85,25 @@ const FOCUSABLE_ANCESTOR_SELECTOR =
 const PROFILE_LINK_CONTROL_SELECTOR =
   'button, [role^="menuitem"], [role="option"], [data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-checkbox-item"], [data-trigger="popover"]';
 
-export function ActorAvatar({
+/**
+ * A Program's display name lives in the workspace Program list, so it resolves
+ * in a dedicated component: every other actor keeps rendering without that
+ * query, and a caller that already knows the name passes it in.
+ */
+export function ActorAvatar(props: ActorAvatarProps) {
+  if (props.actorType === "program" && props.name === undefined) {
+    return <ProgramActorAvatar {...props} />;
+  }
+  return <ActorAvatarImpl {...props} />;
+}
+
+function ProgramActorAvatar(props: ActorAvatarProps) {
+  const ws = useCurrentWorkspace();
+  const programName = useProgramName(ws?.id, props.actorId);
+  return <ActorAvatarImpl {...props} name={programName ?? undefined} />;
+}
+
+function ActorAvatarImpl({
   actorType,
   actorId,
   name,

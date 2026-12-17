@@ -100,6 +100,10 @@ Quando um agente menciona a si mesmo na tarefa à qual pertence sua execução a
 
 Agentes podem mencionar outros agentes com `@` em suas respostas. Quando A menciona B e B menciona A de volta, o sistema mescla execuções duplicadas no mesmo instante, mas não decide quando a colaboração deve terminar. Escreva nas instruções do agente quando ele deve parar.
 
+## Mencionar um Program
+
+Para invocar um **Program** Bash habilitado a partir de um comentário sem alterar o responsável ou o status, insira o link estruturado `[@Name](mention://program/<uuid>)`. Texto `@Name` simples, blocos de código, descrições e comentários `/note` nunca iniciam um Program, e um Program nunca é invocado implicitamente em respostas. Links duplicados para o mesmo Program no mesmo comentário criam apenas uma execução; um comentário voltado apenas a Programs suprime o roteamento implícito para agentes e retorna `trigger_outcomes` por alvo (`queued`, `coalesced` ou `blocked`). Nos editores de comentário Web e desktop, digite `@` e escolha o Program no grupo **Programs**; o editor insere o link estruturado e mostra se cada Program mencionado será iniciado. O grupo Program não é oferecido em descrições, docs ou chat.
+
 ## Próximos passos
 
 - [Comentários](/comments) — respostas, resolução de discussões, notificações e inscrições.

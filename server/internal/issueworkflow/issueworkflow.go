@@ -41,6 +41,10 @@ const (
 	HandlerMember      = "member"
 	HandlerProjectLead = "project_lead"
 	HandlerCreator     = "creator"
+	// HandlerProgram hands the step to a saved workspace Program. The step
+	// stores the Program's id and nothing executable of its own: no
+	// instructions and no instruction-based routing.
+	HandlerProgram = "program"
 )
 
 const (
@@ -175,14 +179,15 @@ type Definition struct {
 // HandsOff reports whether entering the step reassigns the issue.
 func (s Step) HandsOff() bool {
 	switch s.Handler.Type {
-	case HandlerAgent, HandlerSquad, HandlerMember, HandlerProjectLead, HandlerCreator:
+	case HandlerAgent, HandlerSquad, HandlerMember, HandlerProjectLead, HandlerCreator, HandlerProgram:
 		return true
 	}
 	return false
 }
 
 // RoutesWork reports whether the step's handler runs and so picks where the
-// issue goes next: an agent, or a squad's leader.
+// issue goes next: an agent, or a squad's leader. A Program step never does:
+// its Run's exit code decides, and it reads no instructions.
 func (s Step) RoutesWork() bool {
 	return s.Handler.Type == HandlerAgent || s.Handler.Type == HandlerSquad
 }
@@ -500,7 +505,9 @@ func Validate(name, description string, steps []Step, isDefault bool, catalog ma
 }
 
 // NormalizeHandoff trims a handoff and drops fields its handler type does
-// not use.
+// not use. A Program step keeps its instructions and routing flag as written
+// so ValidateHandoff can refuse them rather than silently store or drop
+// executable text.
 func NormalizeHandoff(s Step) Step {
 	s.StatusKey = strings.TrimSpace(s.StatusKey)
 	s.Handler.Type = strings.TrimSpace(s.Handler.Type)
@@ -509,7 +516,7 @@ func NormalizeHandoff(s Step) Step {
 		s.Handler.Type = HandlerNone
 	}
 	switch s.Handler.Type {
-	case HandlerAgent, HandlerSquad, HandlerMember:
+	case HandlerAgent, HandlerSquad, HandlerMember, HandlerProgram:
 	default:
 		// Only the concrete handler types carry an id; a stale one left
 		// by a type switch in the form would otherwise be stored.
@@ -522,6 +529,7 @@ func NormalizeHandoff(s Step) Step {
 	s.NextStatusKey = strings.TrimSpace(s.NextStatusKey)
 	s.BackStatusKey = strings.TrimSpace(s.BackStatusKey)
 	switch {
+	case s.Handler.Type == HandlerProgram:
 	case !s.RoutesWork():
 		s.RouteByInstructions = false
 	case s.RouteByInstructions:
@@ -544,6 +552,16 @@ func ValidateHandoff(s Step, def Definition) error {
 	case HandlerAgent, HandlerSquad, HandlerMember:
 		if s.Handler.ID == "" {
 			return invalid("choose a %s to hand off to", s.Handler.Type)
+		}
+	case HandlerProgram:
+		if s.Handler.ID == "" {
+			return invalid("choose a program to hand off to")
+		}
+		if s.Instructions != "" {
+			return invalid("a program step stores no instructions; it runs the saved program")
+		}
+		if s.RouteByInstructions {
+			return invalid("a program step cannot route by instructions; its run's exit code decides")
 		}
 	case HandlerCreator:
 		return invalid("hand off to an agent, a squad, a member or the project lead")
@@ -655,7 +673,7 @@ func ForProjectRow(ctx context.Context, q Querier, project db.Project) (*Definit
 // handler (project lead, creator) has nobody to resolve to.
 func ResolveHandler(step Step, project db.Project, issueCreatorType string, issueCreatorID pgtype.UUID) (assigneeType string, assigneeID pgtype.UUID, ok bool) {
 	switch step.Handler.Type {
-	case HandlerAgent, HandlerSquad, HandlerMember:
+	case HandlerAgent, HandlerSquad, HandlerMember, HandlerProgram:
 		var id pgtype.UUID
 		if err := id.Scan(step.Handler.ID); err != nil || !id.Valid {
 			return "", pgtype.UUID{}, false

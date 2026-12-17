@@ -701,7 +701,8 @@
       "channels": "Mensageria",
       "workflows": "Fluxos de trabalho",
       "voice_input": "Entrada de voz",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "programs": "Programas"
     },
     "groups": {
       "personal": "Pessoal",

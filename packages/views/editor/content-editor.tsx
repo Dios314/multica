@@ -233,6 +233,12 @@ interface ContentEditorBaseProps {
   mentionHideGuests?: boolean;
   /** Leave squads out of the @ list, for places a squad cannot be asked (doc discussions). */
   mentionHideSquads?: boolean;
+  /**
+   * Offer workspace Programs as explicit @ targets. Only Issue comment
+   * composers set this: a Program mention requests one run, which a
+   * description, doc or chat body cannot do.
+   */
+  mentionIncludePrograms?: boolean;
   /** Enable the `/` command picker. Defaults false. */
   enableSlashCommands?: boolean;
   /**
@@ -452,6 +458,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
       mentionContextItems,
       mentionHideGuests = false,
       mentionHideSquads = false,
+      mentionIncludePrograms = false,
       enableSlashCommands = false,
       slashCommandMode = "skill",
       slashSkills,
@@ -692,6 +699,7 @@ const ContentEditor = forwardRef<ContentEditorRef, ContentEditorProps>(
         getMentionContextItems: () => mentionContextItemsRef.current,
         mentionHideGuests,
         mentionHideSquads,
+        mentionIncludePrograms,
         enableSlashCommands,
         slashCommandMode,
         getSlashSkills: () => slashSkillsRef.current,

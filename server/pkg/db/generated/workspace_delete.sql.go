@@ -672,6 +672,9 @@ deleted_lark_binding_tokens AS (
 deleted_program_claim_requests AS (
     DELETE FROM program_claim_request WHERE workspace_id = $1
 ),
+deleted_program_workflow_entries AS (
+    DELETE FROM program_workflow_entry WHERE workspace_id = $1
+),
 deleted_program_runs AS (
     DELETE FROM program_run WHERE workspace_id = $1
 ),

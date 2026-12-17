@@ -452,6 +452,12 @@ func (h *Handler) stepHandlerName(ctx context.Context, issue db.Issue, project d
 		}
 		return ""
 	}
+	if step.Handler.Type == issueworkflow.HandlerProgram {
+		if name := h.programDisplayName(ctx, issue.WorkspaceID, id); name != "" {
+			return name
+		}
+		return "a program"
+	}
 	name := h.actorDisplayName(ctx, issue.WorkspaceID, t, id)
 	switch step.Handler.Type {
 	case issueworkflow.HandlerProjectLead:

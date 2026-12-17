@@ -45,6 +45,7 @@ import {
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useIssueUnread, useMarkIssueRead, useMarkIssueUnread } from "@multica/core/issues/unread";
 import { useActorName } from "@multica/core/workspace/hooks";
+import { useProgramName } from "@multica/core/programs";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { stepHandsOff, workflowAllowsStatus, workflowStep } from "@multica/core/issue-workflows";
 import { useModalStore } from "@multica/core/modals";
@@ -588,8 +589,18 @@ export function SubmenuPanel({ children }: { children: ReactNode }) {
 function AssigneeName({ issue }: { issue: Issue }) {
   const { t } = useT("issues");
   const { getActorName } = useActorName();
+  const wsId = useWorkspaceId();
+  const programName = useProgramName(
+    wsId,
+    issue.assignee_type === "program" ? issue.assignee_id : null,
+  );
   if (!issue.assignee_type || !issue.assignee_id) return <>{t(($) => $.actions.unassigned)}</>;
-  return <>{getActorName(issue.assignee_type, issue.assignee_id)}</>;
+  return (
+    <>
+      {(issue.assignee_type === "program" ? programName : null) ??
+        getActorName(issue.assignee_type, issue.assignee_id)}
+    </>
+  );
 }
 
 /** The workspace's quick actions, run against this issue on pick — the same

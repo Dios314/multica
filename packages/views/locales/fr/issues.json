@@ -1283,7 +1283,8 @@
       "recent_group": "Récents",
       "members_group": "Membres",
       "agents_group": "Agents",
-      "squads_group": "Squads"
+      "squads_group": "Squads",
+      "programs_group": "Program"
     },
     "start_date": {
       "trigger_label": "Date de début",
@@ -1789,7 +1790,8 @@
       "member": "Membre",
       "project_lead": "Responsable du projet",
       "creator": "Créateur de la tâche",
-      "project_lead_named": "{{name}} (responsable du projet)"
+      "project_lead_named": "{{name}} (responsable du projet)",
+      "program": "Programme"
     },
     "settings": {
       "title": "Workflows",
@@ -2005,7 +2007,15 @@
       "ref_effect_none": "Même assigné · aucune exécution",
       "ref_effect_run": "{{name}} · s’exécute aussitôt",
       "ref_effect_assign": "{{name}} · change seulement l’assigné",
-      "ref_effect_lead": "{{name}} · selon le projet"
+      "ref_effect_lead": "{{name}} · selon le projet",
+      "effect_program": "Programme · s’exécute à l’entrée dans l’étape",
+      "group_programs": "Programmes",
+      "program_disabled": "Désactivé",
+      "program_version": "Version {{version}}",
+      "program_unavailable": "Ce programme est indisponible.",
+      "program_source_forbidden": "Vous ne pouvez pas lire le code de ce programme.",
+      "program_preview_note": "Aperçu en lecture seule du programme enregistré.",
+      "unknown_handler": "Le responsable de cette étape ({{type}}) n’est pas pris en charge ici ; il ne peut pas être enregistré."
     },
     "columns": {
       "new_status": "Nouvel état…",
@@ -2302,5 +2312,50 @@
     "project_updated": "Projet mis à jour",
     "issue_moved": "Tâche déplacée",
     "issue_updated": "Tâche mise à jour"
+  },
+  "programs": {
+    "title": "Programmes",
+    "description": "Les programmes Bash enregistrés que cet espace de travail peut exécuter et les exécutions produites.",
+    "create": "Nouveau programme",
+    "search": "Rechercher des programmes",
+    "include_disabled": "Inclure les désactivés",
+    "column_name": "Nom",
+    "column_version": "Version",
+    "column_state": "État",
+    "column_id": "ID",
+    "column_digest": "Empreinte",
+    "version": "v{{version}}",
+    "disabled": "Désactivé",
+    "enabled": "Activé",
+    "actions": "Actions du programme",
+    "open": "Ouvrir",
+    "edit": "Modifier",
+    "disable": "Désactiver",
+    "empty": "Aucun programme pour l’instant.",
+    "previous": "Précédent",
+    "next": "Suivant",
+    "created_toast": "« {{name}} » créé",
+    "updated_toast": "« {{name}} » enregistré",
+    "disabled_toast": "« {{name}} » désactivé",
+    "write_error": "Le programme n’a pas pu être enregistré",
+    "write_description": "Un programme n’exécute que son script enregistré, sans argument ni modèle.",
+    "field_description": "Description",
+    "field_script": "Script",
+    "script_unchanged": "Laissez vide pour conserver le script enregistré",
+    "cancel": "Annuler",
+    "save": "Enregistrer",
+    "detail_title": "Programme",
+    "detail_description": "Détail en lecture seule du programme enregistré et de ses exécutions.",
+    "not_found": "Ce programme est indisponible.",
+    "runs_title": "Exécutions",
+    "runs_empty": "Aucune exécution pour l’instant.",
+    "source_unavailable": "Vous ne pouvez pas lire le code de ce programme.",
+    "run_cancelled": "Annulation demandée",
+    "cancel_run": "Annuler",
+    "exitcode": "Code de sortie",
+    "no_exitcode": "aucun",
+    "truncated": "… tronqué",
+    "stream_stdout": "Sortie standard",
+    "stream_stderr": "Erreur standard"
   }
 }

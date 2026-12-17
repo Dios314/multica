@@ -18,6 +18,7 @@ import { issueStatusCategory } from "@multica/core/issues";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { projectKeys } from "@multica/core/projects/queries";
+import { programKeys, programListOptions } from "@multica/core/programs/queries";
 import { docKeys, docTreeOptions } from "@multica/core/docs";
 import { useAuthStore } from "@multica/core/auth";
 import { canAssignAgentToIssue } from "@multica/core/permissions";
@@ -32,6 +33,7 @@ import { isMentionBoundaryAfter } from "@multica/core/markdown";
 import type {
   Issue,
   ListIssuesCache,
+  ListProgramsResponse,
   ListProjectsResponse,
   MemberWithUser,
   Agent,
@@ -86,7 +88,7 @@ import {
 export interface MentionItem {
   id: string;
   label: string;
-  type: "member" | "agent" | "squad" | "issue" | "project" | "doc" | "all";
+  type: "member" | "agent" | "squad" | "program" | "issue" | "project" | "doc" | "all";
   /** Optional grouping hint for injected context items. */
   group?: "current" | "recent" | "search";
   /** Secondary text shown beside the label (e.g. issue title) */
@@ -135,7 +137,7 @@ interface MentionGroup {
 // Empty queries use this order directly (with RecentMentions above when the
 // user has local mention recency); non-empty queries rank by best match score
 // and fall back to this order on ties (MUL-11002, MUL-11155).
-const STANDARD_GROUP_ORDER = ["Agents", "Members", "Docs", "Projects", "Issues"] as const;
+const STANDARD_GROUP_ORDER = ["Agents", "Programs", "Members", "Docs", "Projects", "Issues"] as const;
 const SERVER_ONLY_SCORE = 10;
 const TOP_GROUP_SCORE_SAMPLE = 3;
 
@@ -187,6 +189,7 @@ function groupItems(
   const search: MentionItem[] = [];
   const recentMentions: MentionItem[] = [];
   const agents: MentionItem[] = [];
+  const programs: MentionItem[] = [];
   const members: MentionItem[] = [];
   const issues: MentionItem[] = [];
   const projects: MentionItem[] = [];
@@ -212,6 +215,8 @@ function groupItems(
       projects.push(item);
     } else if (item.type === "doc") {
       docs.push(item);
+    } else if (item.type === "program") {
+      programs.push(item);
     } else if (isAiActor(item)) {
       agents.push(item);
     } else {
@@ -242,6 +247,7 @@ function groupItems(
     score: number;
   }> = [];
   if (agents.length > 0) standard.push({ label: "Agents", items: agents, score: groupTopScore(agents, q) });
+  if (programs.length > 0) standard.push({ label: "Programs", items: programs, score: groupTopScore(programs, q) });
   if (members.length > 0) standard.push({ label: "Members", items: members, score: groupTopScore(members, q) });
   if (docs.length > 0) standard.push({ label: "Docs", items: docs, score: groupTopScore(docs, q, TOP_GROUP_SCORE_SAMPLE) });
   if (projects.length > 0) standard.push({ label: "Projects", items: projects, score: groupTopScore(projects, q, TOP_GROUP_SCORE_SAMPLE) });
@@ -269,6 +275,7 @@ const MAX_RECENT_MENTIONS = 3;
 const EMPTY_QUERY_AGENT_QUOTA = 4;
 const EMPTY_QUERY_AGENT_QUOTA_WITH_RECENT = 3;
 const RESERVED_AGENT_SLOTS = 4;
+const RESERVED_PROGRAM_SLOTS = 4;
 const RESERVED_MEMBER_SLOTS = 4;
 const RESERVED_PROJECT_SLOTS = 5;
 const RESERVED_DOC_SLOTS = 5;
@@ -359,7 +366,8 @@ function isPinnedAboveTruncation(item: MentionItem, query: string): boolean {
     item.type === "doc" ||
     item.type === "member" ||
     item.type === "agent" ||
-    item.type === "squad"
+    item.type === "squad" ||
+    item.type === "program"
   ) {
     return item.label.trim().toLowerCase() === q;
   }
@@ -556,6 +564,12 @@ function truncateMentionItems(
     {
       items: items.filter((item) => !item.group && isAiActor(item) && !item.disabledReason),
       cap: RESERVED_AGENT_SLOTS,
+      taken: 0,
+      cursor: 0,
+    },
+    {
+      items: items.filter((item) => !item.group && item.type === "program"),
+      cap: RESERVED_PROGRAM_SLOTS,
       taken: 0,
       cursor: 0,
     },
@@ -851,6 +865,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
       if (label === "RecentMentions") return t(($) => $.mention.group_recent_mentions);
       if (label === "Search") return t(($) => $.mention.group_search);
       if (label === "Agents") return t(($) => $.mention.group_agents);
+      if (label === "Programs") return t(($) => $.mention.group_programs);
       if (label === "Members") return t(($) => $.mention.group_users);
       if (label === "Issues") return t(($) => $.mention.group_issues);
       if (label === "Projects") return t(($) => $.mention.group_projects);
@@ -1069,6 +1084,11 @@ function MentionRow({
           {t(($) => $.mention.squad_badge)}
         </Badge>
       )}
+      {item.type === "program" && (
+        <Badge variant="outline" className="ml-auto text-micro h-4 px-1.5">
+          {t(($) => $.mention.program_badge)}
+        </Badge>
+      )}
     </button>
   );
 
@@ -1234,6 +1254,12 @@ interface MentionSuggestionOptions {
   hideGuests?: boolean;
   /** Leave squads out, where a squad cannot be asked (doc discussions). */
   hideSquads?: boolean;
+  /**
+   * Offer workspace Programs as explicit mention targets. Only Issue comment
+   * composers opt in: a Program mention requests one run, so it must never be
+   * suggested where the body cannot trigger one (descriptions, docs, chat).
+   */
+  includePrograms?: boolean;
 }
 
 export function createMentionSuggestion(
@@ -1386,7 +1412,20 @@ export function createMentionSuggestion(
     const recentDocIds = getRecentDocIdSet(wsId);
     const docItems = matchDocMentions(docTree?.docs ?? [], query, { recency, recentDocIds });
 
-    return [...allItem, ...rankedAiItems, ...rankedMemberItems, ...docItems, ...projectItems, ...issueItems];
+    // Programs are explicit invocation targets: summaries only (never script
+    // source), enabled ones only, and never for a guest — the server refuses
+    // both. The first `@` warms the list; rows join from the next keystroke.
+    let programItems: MentionItem[] = [];
+    if (options.includePrograms && !guest) {
+      const programList = qc.getQueryData<ListProgramsResponse>(programKeys.list(wsId));
+      if (!programList) void qc.prefetchQuery(programListOptions(wsId));
+      programItems = (programList?.programs ?? [])
+        .filter((p) => !p.disabled_at)
+        .filter((p) => p.name.toLowerCase().includes(q) || matchesPinyin(p.name, q))
+        .map((p) => ({ id: p.id, label: p.name, type: "program" as const }));
+    }
+
+    return [...allItem, ...rankedAiItems, ...programItems, ...rankedMemberItems, ...docItems, ...projectItems, ...issueItems];
   }
 
   // Adds the cached docs matching `query` that `items` (computed at the last
@@ -1436,8 +1475,13 @@ export function createMentionSuggestion(
         const cache = qc.getQueryCache?.();
         if (!wsId || !cache) return () => {};
         const treeKey = JSON.stringify(docKeys.tree(wsId));
+        const programListKey = options.includePrograms
+          ? JSON.stringify(programKeys.list(wsId))
+          : null;
         return cache.subscribe((event) => {
-          if (event.type === "updated" && JSON.stringify(event.query.queryKey) === treeKey) refresh();
+          if (event.type !== "updated") return;
+          const key = JSON.stringify(event.query.queryKey);
+          if (key === treeKey || (programListKey !== null && key === programListKey)) refresh();
         });
       },
       getProps: (props) => ({

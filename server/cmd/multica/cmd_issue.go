@@ -327,7 +327,7 @@ var issueEditDescriptionCmd = &cobra.Command{
 
 var issueAssignCmd = &cobra.Command{
 	Use:   "assign <id>",
-	Short: "Assign an issue to a member, agent, or squad",
+	Short: "Assign an issue to a member, agent, squad, or program",
 	Args:  exactArgs(1),
 	RunE:  runIssueAssign,
 }
@@ -707,8 +707,8 @@ func init() {
 	issueListCmd.Flags().String("status", "", "Filter by status (comma-separated keys; overrides the default that hides cancelled issues)")
 	issueListCmd.Flags().Bool("include-closed", false, "Include cancelled issues (and custom closed statuses), which are hidden by default")
 	issueListCmd.Flags().String("priority", "", "Filter by priority")
-	issueListCmd.Flags().String("assignee", "", "Filter by assignee name (member, agent, or squad; fuzzy match)")
-	issueListCmd.Flags().String("assignee-id", "", "Filter by assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
+	issueListCmd.Flags().String("assignee", "", "Filter by assignee name (member, agent, or squad; fuzzy match) or explicit program:<uuid>")
+	issueListCmd.Flags().String("assignee-id", "", "Filter by assignee UUID — member, agent, squad, or program (mutually exclusive with --assignee)")
 	issueListCmd.Flags().String("project", "", "Filter by project ID")
 	issueListCmd.Flags().String("updated-since", "", "Include issues updated at or after this RFC3339 timestamp; requires --updated-until (keep both bounds fixed across pages)")
 	issueListCmd.Flags().String("updated-until", "", "Include issues updated before this RFC3339 timestamp; requires --updated-since")
@@ -744,8 +744,9 @@ func init() {
 	issueCreateCmd.Flags().String("status", "", "Issue status")
 	issueCreateCmd.Flags().String("priority", "", "Issue priority")
 	issueCreateCmd.Flags().String("pr-auto-complete", "", "Change status when linked PRs merge: on or off (saved atomically on supported servers)")
-	issueCreateCmd.Flags().String("assignee", "", "Assignee name (member, agent, or squad; fuzzy match)")
-	issueCreateCmd.Flags().String("assignee-id", "", "Assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
+	issueCreateCmd.Flags().String("assignee", "", "Assignee name (member, agent, or squad; fuzzy match) or explicit program:<uuid>")
+	issueCreateCmd.Flags().String("assignee-id", "", "Assignee UUID — member, agent, squad, or program (mutually exclusive with --assignee)")
+	issueCreateCmd.Flags().Bool("no-start", false, "Create the issue without starting an agent or program run")
 	issueCreateCmd.Flags().Bool("assignee-picker", false, "Assign to the agent or squad selected in Quick Create (requires quick-create task context; mutually exclusive with --assignee and --assignee-id)")
 	issueCreateCmd.Flags().String("parent", "", "Parent issue ID")
 	issueCreateCmd.Flags().StringArray("blocked-by", nil, "Issue to wait for before starting (repeatable; UUID or identifier)")
@@ -770,8 +771,8 @@ func init() {
 	issueUpdateCmd.Flags().String("status", "", "New status")
 	issueUpdateCmd.Flags().String("priority", "", "New priority")
 	issueUpdateCmd.Flags().String("pr-auto-complete", "", "Change status when linked PRs merge: on or off (on takes effect at the next PR event)")
-	issueUpdateCmd.Flags().String("assignee", "", "New assignee name (member, agent, or squad; fuzzy match)")
-	issueUpdateCmd.Flags().String("assignee-id", "", "New assignee UUID — member, agent, or squad (mutually exclusive with --assignee)")
+	issueUpdateCmd.Flags().String("assignee", "", "New assignee name (member, agent, or squad; fuzzy match) or explicit program:<uuid>")
+	issueUpdateCmd.Flags().String("assignee-id", "", "New assignee UUID — member, agent, squad, or program (mutually exclusive with --assignee)")
 	issueUpdateCmd.Flags().String("project", "", "Project ID")
 	issueUpdateCmd.Flags().String("start-date", "", "New start date (calendar day, YYYY-MM-DD; pass empty string to clear)")
 	issueUpdateCmd.Flags().String("due-date", "", "New due date (calendar day, YYYY-MM-DD)")
@@ -780,7 +781,7 @@ func init() {
 	issueUpdateCmd.Flags().StringArray("remove-blocked-by", nil, "Remove a manual blocker (repeatable; stage waits follow stage/parent)")
 	issueUpdateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) for this sub-issue; see `issue create --stage`")
 	issueUpdateCmd.Flags().Float64("position", 0, "Ordering position within the board column (lower sorts first); prefer `issue reorder` for relative moves")
-	issueUpdateCmd.Flags().Bool("no-start", false, "Apply the update without starting an agent run")
+	issueUpdateCmd.Flags().Bool("no-start", false, "Apply the update without starting an agent or program run")
 	issueUpdateCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID) and cancel it; --status, if given, must be cancelled, and description/attachment changes must go in a separate update")
 	issueUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -806,10 +807,10 @@ func init() {
 	registerIssueReorderFlags(issueReorderCmd)
 
 	// issue assign
-	issueAssignCmd.Flags().String("to", "", "Assignee name (member, agent, or squad; fuzzy match)")
-	issueAssignCmd.Flags().String("to-id", "", "Assignee UUID — member, agent, or squad (mutually exclusive with --to)")
+	issueAssignCmd.Flags().String("to", "", "Assignee name (member, agent, or squad; fuzzy match) or explicit program:<uuid>")
+	issueAssignCmd.Flags().String("to-id", "", "Assignee UUID — member, agent, squad, or program (mutually exclusive with --to)")
 	issueAssignCmd.Flags().Bool("unassign", false, "Remove current assignee")
-	issueAssignCmd.Flags().Bool("no-start", false, "Assign ownership without starting an agent run")
+	issueAssignCmd.Flags().Bool("no-start", false, "Assign ownership without starting an agent or program run")
 	issueAssignCmd.Flags().String("output", "json", "Output format: table or json")
 
 	// issue comment list
@@ -2011,6 +2012,10 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 	if hasDesc || len(uploaded) > 0 {
 		body["description"] = desc
 	}
+	noStart, _ := cmd.Flags().GetBool("no-start")
+	if noStart {
+		body["suppress_run"] = true
+	}
 	if len(attachmentIDs) > 0 {
 		body["attachment_ids"] = attachmentIDs
 	}
@@ -2030,6 +2035,7 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 	if err := verifyIssueCreateProperties(createProperties, result); err != nil {
 		return fmt.Errorf("issue %s was created, but the server did not confirm its custom properties; review it before retrying: %w", issueDisplayKey(result), err)
 	}
+	reportIssueRunOutcome(os.Stderr, result, noStart)
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
@@ -2481,7 +2487,7 @@ func runIssueAssign(cmd *cobra.Command, args []string) error {
 		}
 		body["assignee_type"] = aType
 		body["assignee_id"] = aID
-		if displayTarget == "" {
+		if displayTarget == "" || aType == "program" {
 			displayTarget = loadActorDisplayLookup(ctx, client).actor(aType, aID)
 		}
 		if noStart {
@@ -3076,11 +3082,22 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 		if parentID == "" {
 			parentID = "—"
 		}
+		authorType := strVal(c, "author_type")
+		authorDisplay := actors.actor(authorType, strVal(c, "author_id"))
+		commentType := strVal(c, "type")
+		if authorType == "program" {
+			if pr, ok := c["program_result"].(map[string]any); ok {
+				if name := strVal(pr, "program_name"); name != "" {
+					authorDisplay = "program:" + name
+				}
+			}
+			commentType = formatProgramCommentTableType(c)
+		}
 		rows = append(rows, []string{
 			strVal(c, "id"),
 			parentID,
-			actors.actor(strVal(c, "author_type"), strVal(c, "author_id")),
-			strVal(c, "type"),
+			authorDisplay,
+			commentType,
 			content,
 			created,
 		})
@@ -3224,6 +3241,7 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 	} else {
 		fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueDisplay)
 		reportSteerOutcomes(os.Stderr, steerTargets, result)
+		reportProgramCommentOutcomes(os.Stderr, result)
 		reportBlockedMentions(os.Stderr, steerTargets, result)
 		if result["no_agent_route"] == true {
 			fmt.Fprintln(os.Stderr, "This comment triggered no agent through mentions or squad routing. If a handoff was intended, check the link and any existing wakeup.")
@@ -3347,6 +3365,8 @@ func runIssueCommentUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Fprintf(os.Stderr, "Comment %s updated.\n", commentID)
+	reportProgramCommentOutcomes(os.Stderr, result)
+	reportBlockedMentions(os.Stderr, nil, result)
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
 		return nil
@@ -3987,24 +4007,24 @@ func runIssueSubscriberMutation(cmd *cobra.Command, issueID, action string) erro
 // Helpers
 
 type assigneeMatch struct {
-	Type string // "member", "agent", or "squad"
-	ID   string // user_id for members, agent id for agents, squad id for squads
+	Type string // "member", "agent", "squad", or "program"
+	ID   string // user_id for members, agent id for agents, squad or program id otherwise
 	Name string
 }
 
 // assigneeKinds is the set of entity types a given flag is allowed to resolve
-// to. Issue assignees accept all three (`issueAssigneeKinds`), while
+// to. Issue assignees accept all four (`issueAssigneeKinds`), while
 // project lead and issue subscribers are member-or-agent only
 // (`memberOrAgentKinds`) — the DB CHECK on `project.lead_type` and the
 // `isWorkspaceEntity` switch in the subscriber handler both reject `squad`,
 // so resolving to (squad, ...) for those callers would surface as a 500 /
 // 403 instead of a clean CLI-side resolution error (MUL-2165 follow-up).
 type assigneeKinds struct {
-	member, agent, squad bool
+	member, agent, squad, program bool
 }
 
 var (
-	issueAssigneeKinds = assigneeKinds{member: true, agent: true, squad: true}
+	issueAssigneeKinds = assigneeKinds{member: true, agent: true, squad: true, program: true}
 	memberOrAgentKinds = assigneeKinds{member: true, agent: true}
 	// Actor property values are members only (MUL-6286).
 	memberOnlyKinds = assigneeKinds{member: true}
@@ -4042,7 +4062,7 @@ func isRetryableAssigneeResolveError(err error) bool {
 }
 
 func (k assigneeKinds) describe() string {
-	parts := make([]string, 0, 3)
+	parts := make([]string, 0, 4)
 	if k.member {
 		parts = append(parts, "member")
 	}
@@ -4051,6 +4071,9 @@ func (k assigneeKinds) describe() string {
 	}
 	if k.squad {
 		parts = append(parts, "squad")
+	}
+	if k.program {
+		parts = append(parts, "program")
 	}
 	switch len(parts) {
 	case 0:
@@ -4094,9 +4117,82 @@ func memberCandidates(members []map[string]any) []assigneeCandidate {
 	return candidates
 }
 
+// parseExplicitProgramSelector recognizes an explicit Program target written as
+// `program:<uuid>` or `[@Label](mention://program/<uuid>)`. Non-UUID `program:`
+// values fail closed so fuzzy name matching never invokes a Program by accident.
+func parseExplicitProgramSelector(raw string) (string, bool, error) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) >= len("program:") && strings.EqualFold(trimmed[:len("program:")], "program:") {
+		id := strings.TrimSpace(trimmed[len("program:"):])
+		if !uuidRegexp.MatchString(id) {
+			return "", true, fmt.Errorf("invalid program selector %q; use program:<uuid> with a canonical UUID from `multica program list`", raw)
+		}
+		return id, true, nil
+	}
+	if m := util.MentionRe.FindStringSubmatch(trimmed); len(m) == 4 && m[0] == trimmed && m[2] == "program" {
+		if !uuidRegexp.MatchString(m[3]) {
+			return "", true, fmt.Errorf("invalid program mention %q; use program:<uuid>", raw)
+		}
+		return m[3], true, nil
+	}
+	return "", false, nil
+}
+
+func resolveProgramAssigneeByID(ctx context.Context, client *cli.APIClient, id string) (string, string, error) {
+	var response struct {
+		Programs []map[string]any `json:"programs"`
+	}
+	programPath := "/api/programs?" + url.Values{"include_disabled": {"false"}}.Encode()
+	if err := getAssigneeJSON(ctx, client, programPath, &response); err != nil {
+		return "", "", fmt.Errorf("fetch programs: %w", err)
+	}
+	for _, p := range response.Programs {
+		if strings.EqualFold(strVal(p, "id"), id) && strVal(p, "disabled_at") == "" {
+			return "program", strVal(p, "id"), nil
+		}
+	}
+	return "", "", fmt.Errorf("no enabled program found with ID %q", id)
+}
+
+func formatProgramCommentTableType(c map[string]any) string {
+	parts := make([]string, 0, 3)
+	if pr, ok := c["program_result"].(map[string]any); ok {
+		if state := strVal(pr, "state"); state != "" {
+			parts = append(parts, state)
+		}
+		if ec, exists := pr["exitcode"]; exists {
+			if ec == nil {
+				parts = append(parts, "exit=null")
+			} else if f, ok := ec.(float64); ok {
+				parts = append(parts, fmt.Sprintf("exit=%d", int(f)))
+			}
+		}
+	}
+	runID := strVal(c, "run_id")
+	if runID == "" {
+		runID = strVal(c, "program_run_id")
+	}
+	if runID != "" {
+		parts = append(parts, "run="+truncateID(runID))
+	}
+	if len(parts) == 0 {
+		return "program_result"
+	}
+	return "program (" + strings.Join(parts, ", ") + ")"
+}
+
 func resolveAssignee(ctx context.Context, client *cli.APIClient, name string, kinds assigneeKinds) (string, string, error) {
 	if client.WorkspaceID == "" {
 		return "", "", fmt.Errorf("workspace ID is required to resolve assignees; use --workspace-id or set MULTICA_WORKSPACE_ID")
+	}
+	if progID, explicit, err := parseExplicitProgramSelector(name); explicit {
+		if err != nil {
+			return "", "", err
+		}
+		if !kinds.program {
+			return "", "", fmt.Errorf("program %q is not valid here; allowed types: %s", name, kinds.describe())
+		}
+		return resolveProgramAssigneeByID(ctx, client, progID)
 	}
 	if normalizeAssigneeLookupInput(name) == "" {
 		return "", "", fmt.Errorf("no %s found matching %q", kinds.describe(), name)
@@ -4153,6 +4249,26 @@ func resolveAssignee(ctx context.Context, client *cli.APIClient, name string, ki
 		}
 	}
 
+	// Search Programs. The endpoint returns metadata only, so name resolution
+	// never exposes script source to the CLI.
+	if kinds.program {
+		fetchAttempts++
+		var response struct {
+			Programs []map[string]any `json:"programs"`
+		}
+		programPath := "/api/programs?" + url.Values{"include_disabled": {"false"}}.Encode()
+		if err := getAssigneeJSON(ctx, client, programPath, &response); err != nil {
+			errs = append(errs, fmt.Errorf("fetch programs: %w", err))
+		} else {
+			for _, p := range response.Programs {
+				if strVal(p, "disabled_at") != "" {
+					continue
+				}
+				candidates = append(candidates, assigneeCandidate{assigneeMatch: assigneeMatch{Type: "program", ID: strVal(p, "id"), Name: strVal(p, "name")}})
+			}
+		}
+	}
+
 	// If every fetch failed, report the errors instead of a misleading "not found".
 	if fetchAttempts > 0 && len(errs) == fetchAttempts {
 		msgs := make([]string, len(errs))
@@ -4182,7 +4298,7 @@ func matchAssignee(name string, kinds assigneeKinds, candidates []assigneeCandid
 	var idMatches, exactMatches, substringMatches []assigneeMatch
 	for _, c := range candidates {
 		switch {
-		case c.ID != "" && (strings.EqualFold(c.ID, input) || strings.EqualFold(truncateID(c.ID), input)):
+		case c.ID != "" && (strings.EqualFold(c.ID, input) || (c.Type != "program" && strings.EqualFold(truncateID(c.ID), input))):
 			idMatches = append(idMatches, c.assigneeMatch)
 		case c.matchesAlias(input):
 			idMatches = append(idMatches, c.assigneeMatch)
@@ -4193,11 +4309,14 @@ func matchAssignee(name string, kinds assigneeKinds, candidates []assigneeCandid
 		}
 	}
 
-	for _, bucket := range [][]assigneeMatch{idMatches, exactMatches, substringMatches} {
+	for bucketIdx, bucket := range [][]assigneeMatch{idMatches, exactMatches, substringMatches} {
 		switch len(bucket) {
 		case 0:
 			continue
 		case 1:
+			if bucketIdx > 0 && bucket[0].Type == "program" {
+				return "", "", fmt.Errorf("program %q (%s) requires explicit selection; pass program:%s or --assignee-id %s", bucket[0].Name, truncateID(bucket[0].ID), bucket[0].ID, bucket[0].ID)
+			}
 			return bucket[0].Type, bucket[0].ID, nil
 		default:
 			return "", "", ambiguousAssigneeError(input, bucket)
@@ -4223,7 +4342,11 @@ func normalizeAssigneeLookupInput(raw string) string {
 func ambiguousAssigneeError(input string, matches []assigneeMatch) error {
 	parts := make([]string, 0, len(matches))
 	for _, m := range matches {
-		parts = append(parts, fmt.Sprintf("  %s %q (%s)", m.Type, m.Name, truncateID(m.ID)))
+		if m.Type == "program" {
+			parts = append(parts, fmt.Sprintf("  %s %q (use program:%s)", m.Type, m.Name, m.ID))
+		} else {
+			parts = append(parts, fmt.Sprintf("  %s %q (%s)", m.Type, m.Name, truncateID(m.ID)))
+		}
 	}
 	return fmt.Errorf("ambiguous assignee %q; matches:\n%s", input, strings.Join(parts, "\n"))
 }
@@ -4238,6 +4361,15 @@ func ambiguousAssigneeError(input string, matches []assigneeMatch) error {
 func resolveAssigneeByID(ctx context.Context, client *cli.APIClient, id string, kinds assigneeKinds) (string, string, error) {
 	if client.WorkspaceID == "" {
 		return "", "", fmt.Errorf("workspace ID is required to resolve assignees; use --workspace-id or set MULTICA_WORKSPACE_ID")
+	}
+	if progID, explicit, err := parseExplicitProgramSelector(id); explicit {
+		if err != nil {
+			return "", "", err
+		}
+		if !kinds.program {
+			return "", "", fmt.Errorf("program %q is not valid here; allowed types: %s", id, kinds.describe())
+		}
+		return resolveProgramAssigneeByID(ctx, client, progID)
 	}
 	input := strings.TrimSpace(id)
 	if !uuidRegexp.MatchString(input) {
@@ -4263,22 +4395,34 @@ func resolveAssigneeByID(ctx context.Context, client *cli.APIClient, id string, 
 		squadErr = getAssigneeJSON(ctx, client, "/api/squads", &squads)
 	}
 
+	var programs struct {
+		Programs []map[string]any `json:"programs"`
+	}
+	var programErr error
+	if kinds.program {
+		programPath := "/api/programs?" + url.Values{"include_disabled": {"false"}}.Encode()
+		programErr = getAssigneeJSON(ctx, client, programPath, &programs)
+	}
+
+	var fetchErrs []string
 	allFailed := true
 	hasFetch := false
 	for _, pair := range []struct {
 		enabled bool
 		err     error
-	}{{kinds.member, memberErr}, {kinds.agent, agentErr}, {kinds.squad, squadErr}} {
+	}{{kinds.member, memberErr}, {kinds.agent, agentErr}, {kinds.squad, squadErr}, {kinds.program, programErr}} {
 		if !pair.enabled {
 			continue
 		}
 		hasFetch = true
 		if pair.err == nil {
 			allFailed = false
+		} else {
+			fetchErrs = append(fetchErrs, pair.err.Error())
 		}
 	}
 	if hasFetch && allFailed {
-		return "", "", fmt.Errorf("failed to resolve assignee: %v; %v; %v", memberErr, agentErr, squadErr)
+		return "", "", fmt.Errorf("failed to resolve assignee: %s", strings.Join(fetchErrs, "; "))
 	}
 
 	for _, m := range members {
@@ -4294,6 +4438,11 @@ func resolveAssigneeByID(ctx context.Context, client *cli.APIClient, id string, 
 	for _, s := range squads {
 		if strings.EqualFold(strVal(s, "id"), input) {
 			return "squad", strVal(s, "id"), nil
+		}
+	}
+	for _, p := range programs.Programs {
+		if strings.EqualFold(strVal(p, "id"), input) && strVal(p, "disabled_at") == "" {
+			return "program", strVal(p, "id"), nil
 		}
 	}
 

@@ -18,12 +18,18 @@ export type IssueWorkflowHandlerType =
   | "squad"
   | "member"
   | "project_lead"
-  | "creator";
+  | "creator"
+  | "program";
 
 export interface IssueWorkflowHandler {
   type: IssueWorkflowHandlerType;
-  /** Set only for agent, squad and member handlers. */
+  /** Set only for agent, squad, member and program handlers. */
   id?: string;
+  /**
+   * The stored handler type this build cannot represent. The step renders as
+   * "none" for display, and a client must never save that degraded value back.
+   */
+  unknown_type?: string;
 }
 
 /** A column with its handoff; handler "none" keeps the assignee. */
@@ -141,7 +147,7 @@ export interface WorkflowHandoffPreview {
   workflow_name: string;
   from_status: string;
   to_status: string;
-  handler_type: "agent" | "squad" | "member" | null;
+  handler_type: "agent" | "squad" | "member" | "program" | null;
   handler_id: string | null;
   previous_assignee_type: string | null;
   previous_assignee_id: string | null;

@@ -749,6 +749,9 @@ func (s *Service) handleCreateIssue(ctx context.Context, cc *callContext, ws wor
 	copyStringArg(args, payload, "assignee_type")
 	copyStringArg(args, payload, "assignee_id")
 	copyStringArg(args, payload, "due_date")
+	if _, exists := args["suppress_run"]; exists {
+		payload["suppress_run"] = boolArg(args, "suppress_run", false)
+	}
 
 	var created map[string]any
 	if err := s.invokeJSON(ctx, cc, http.MethodPost, "/api/issues", ws.ID, payload, nil, &created); err != nil {
@@ -804,6 +807,9 @@ func (s *Service) handleUpdateIssue(ctx context.Context, cc *callContext, ws wor
 	}
 	if _, exists := args["description_base_revision"]; exists {
 		payload["description_base_revision"] = intArg(args, "description_base_revision", 0)
+	}
+	if _, exists := args["suppress_run"]; exists {
+		payload["suppress_run"] = boolArg(args, "suppress_run", false)
 	}
 	if _, exists := args["expected_revision"]; exists {
 		expectedRev := intArg(args, "expected_revision", 0)

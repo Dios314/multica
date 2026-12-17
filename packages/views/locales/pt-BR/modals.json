@@ -88,7 +88,9 @@
     "toast_failed": "A ação falhou",
     "create_will_start": "{{name}} começará a trabalhar logo após a criação.",
     "create_will_start_squad": "O líder de {{name}} revisará e começará a atribuir o trabalho logo após a criação.",
-    "create_parked": "Atribuída — não começará a trabalhar em Backlog."
+    "create_parked": "Atribuída — não começará a trabalhar em Backlog.",
+    "create_will_start_program": "O Program {{name}} será executado uma vez logo após a criação.",
+    "create_program_blocked": "Este Program não será iniciado: {{reason}}"
   },
   "create_squad": {
     "title": "Criar squad",

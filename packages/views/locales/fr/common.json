@@ -144,5 +144,22 @@
   },
   "navigation": {
     "open_in_new_tab": "Ouvrir dans un nouvel onglet"
+  },
+  "program_result": {
+    "program": "Program",
+    "state_succeeded": "Réussi",
+    "state_failed": "Échoué",
+    "state_cancelled": "Annulé",
+    "state_expired": "Expiré",
+    "state_unknown": "État inconnu",
+    "exit_code": "Code de sortie {{code}}",
+    "exit_none": "Aucun code de sortie",
+    "exit_unavailable": "Code de sortie indisponible",
+    "stdout": "Sortie standard",
+    "stderr": "Erreur standard",
+    "stream_empty": "Aucune sortie",
+    "stream_unavailable": "Indisponible",
+    "truncated": "Tronqué",
+    "body_unavailable": "Ce résultat n'a pas pu être lu."
   }
 }

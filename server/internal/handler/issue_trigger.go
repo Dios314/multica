@@ -107,10 +107,11 @@ func logDeclinedIssueRun(ctx context.Context, issue db.Issue, trigger service.Is
 // reason_code a stable dispatch code. Like trigger_outcomes it goes to the
 // caller only, never into the issue:updated broadcast.
 type IssueRunOutcome struct {
-	TargetType string             `json:"target_type"` // "agent" | "squad"
-	TargetID   string             `json:"target_id"`
-	Status     DispatchStatus     `json:"status"` // queued | coalesced | deferred | blocked
-	ReasonCode DispatchReasonCode `json:"reason_code"`
+	TargetType   string             `json:"target_type"` // "agent" | "squad" | "program"
+	TargetID     string             `json:"target_id"`
+	Status       DispatchStatus     `json:"status"` // queued | coalesced | deferred | blocked
+	ReasonCode   DispatchReasonCode `json:"reason_code"`
+	ProgramRunID *string            `json:"program_run_id,omitempty"`
 }
 
 // resolveIssueRun starts the run an issue write decided on and reports the
@@ -293,12 +294,33 @@ type IssueTriggerPreviewItem struct {
 	Source  string `json:"source"`
 }
 
+// IssueTriggerPreviewProgramItem is one issue that will start a Program Run
+// under the prospective write.
+type IssueTriggerPreviewProgramItem struct {
+	IssueID   string `json:"issue_id"`
+	ProgramID string `json:"program_id"`
+	Name      string `json:"name"`
+	Source    string `json:"source"`
+}
+
+// IssueTriggerPreviewBlockedItem describes a prospective Program assignment
+// that would be refused without leaking private target details.
+type IssueTriggerPreviewBlockedItem struct {
+	IssueID    string             `json:"issue_id"`
+	TargetType string             `json:"target_type"`
+	TargetID   string             `json:"target_id"`
+	Status     DispatchStatus     `json:"status"`
+	ReasonCode DispatchReasonCode `json:"reason_code"`
+}
+
 // IssueTriggerPreviewResponse lists every issue that will enqueue plus a total
 // the UI can show directly ("将启动 N 个"). Issues that will NOT start a run are
-// simply absent, so total_count == len(triggers).
+// simply absent, so total_count == len(triggers) + len(programs).
 type IssueTriggerPreviewResponse struct {
-	Triggers   []IssueTriggerPreviewItem `json:"triggers"`
-	TotalCount int                       `json:"total_count"`
+	Triggers   []IssueTriggerPreviewItem        `json:"triggers"`
+	Programs   []IssueTriggerPreviewProgramItem `json:"programs,omitempty"`
+	Blocked    []IssueTriggerPreviewBlockedItem `json:"blocked,omitempty"`
+	TotalCount int                              `json:"total_count"`
 }
 
 // PreviewIssueTrigger dry-runs WillEnqueueRun for a prospective issue write and
@@ -354,6 +376,26 @@ func (h *Handler) PreviewIssueTrigger(w http.ResponseWriter, r *http.Request) {
 	resp := IssueTriggerPreviewResponse{Triggers: make([]IssueTriggerPreviewItem, 0)}
 
 	appendTrigger := func(issue db.Issue, in service.IssueTriggerInput) {
+		if issue.AssigneeType.Valid && issue.AssigneeType.String == "program" && (in.IsCreate || in.AssigneeChanged) {
+			_, prog, _, err := h.validateProgramExecutionReadiness(r.Context(), h.Queries, r, workspaceID, issue.ProjectID, issue.AssigneeID)
+			if err != nil {
+				resp.Blocked = append(resp.Blocked, IssueTriggerPreviewBlockedItem{
+					IssueID:    uuidToString(issue.ID),
+					TargetType: "program",
+					TargetID:   uuidToString(issue.AssigneeID),
+					Status:     DispatchBlocked,
+					ReasonCode: programErrorToDispatchReason(err),
+				})
+				return
+			}
+			resp.Programs = append(resp.Programs, IssueTriggerPreviewProgramItem{
+				IssueID:   uuidToString(issue.ID),
+				ProgramID: uuidToString(prog.ID),
+				Name:      prog.Name,
+				Source:    "issue_assign_program",
+			})
+			return
+		}
 		probe := h.issueTriggerPreviewProbe(r, actorType, actorID, workspaceID, issue)
 		if trigger, ok := h.IssueService.WillEnqueueRun(r.Context(), in, probe); ok {
 			resp.Triggers = append(resp.Triggers, IssueTriggerPreviewItem{
@@ -384,6 +426,7 @@ func (h *Handler) PreviewIssueTrigger(w http.ResponseWriter, r *http.Request) {
 		// handoff when no assignee was picked. (MUL-7420)
 		if req.ProjectID != nil && *req.ProjectID != "" {
 			if projectUUID, err := util.ParseUUID(*req.ProjectID); err == nil && hidden.CanSeeProject(projectUUID) {
+				candidate.ProjectID = projectUUID
 				if def, project, err := issueworkflow.ForProject(r.Context(), h.Queries, wsUUID, projectUUID); err == nil && def != nil {
 					if step, ok := def.Step(candidate.Status); ok && step.HandsOff() && !hasNewAssignee {
 						if t, id, ok := issueworkflow.ResolveHandler(step, project, actorType, parseUUID(actorID)); ok {
@@ -395,7 +438,7 @@ func (h *Handler) PreviewIssueTrigger(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		appendTrigger(candidate, service.IssueTriggerInput{Issue: candidate, IsCreate: true})
-		resp.TotalCount = len(resp.Triggers)
+		resp.TotalCount = len(resp.Triggers) + len(resp.Programs)
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
@@ -445,6 +488,6 @@ func (h *Handler) PreviewIssueTrigger(w http.ResponseWriter, r *http.Request) {
 		appendTrigger(post, in)
 	}
 
-	resp.TotalCount = len(resp.Triggers)
+	resp.TotalCount = len(resp.Triggers) + len(resp.Programs)
 	writeJSON(w, http.StatusOK, resp)
 }

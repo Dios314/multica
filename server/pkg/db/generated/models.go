@@ -817,6 +817,7 @@ type Comment struct {
 	PinnedByID         pgtype.UUID        `json:"pinned_by_id"`
 	ActorSource        pgtype.Text        `json:"actor_source"`
 	ActorSourceLabel   pgtype.Text        `json:"actor_source_label"`
+	ProgramRunID       pgtype.UUID        `json:"program_run_id"`
 }
 
 type CommentIdempotencyReceipt struct {
@@ -1194,38 +1195,39 @@ type InstanceTelemetryState struct {
 }
 
 type Issue struct {
-	ID                  pgtype.UUID        `json:"id"`
-	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
-	Title               string             `json:"title"`
-	Description         pgtype.Text        `json:"description"`
-	Status              string             `json:"status"`
-	Priority            string             `json:"priority"`
-	AssigneeType        pgtype.Text        `json:"assignee_type"`
-	AssigneeID          pgtype.UUID        `json:"assignee_id"`
-	CreatorType         string             `json:"creator_type"`
-	CreatorID           pgtype.UUID        `json:"creator_id"`
-	ParentIssueID       pgtype.UUID        `json:"parent_issue_id"`
-	AcceptanceCriteria  []byte             `json:"acceptance_criteria"`
-	ContextRefs         []byte             `json:"context_refs"`
-	Position            float64            `json:"position"`
-	DueDate             pgtype.Date        `json:"due_date"`
-	CreatedAt           pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
-	Number              int32              `json:"number"`
-	ProjectID           pgtype.UUID        `json:"project_id"`
-	OriginType          pgtype.Text        `json:"origin_type"`
-	OriginID            pgtype.UUID        `json:"origin_id"`
-	FirstExecutedAt     pgtype.Timestamptz `json:"first_executed_at"`
-	StartDate           pgtype.Date        `json:"start_date"`
-	Metadata            []byte             `json:"metadata"`
-	Stage               pgtype.Int4        `json:"stage"`
-	Properties          []byte             `json:"properties"`
-	Revision            int64              `json:"revision"`
-	LastActivityAt      pgtype.Timestamptz `json:"last_activity_at"`
-	TriageState         pgtype.Text        `json:"triage_state"`
-	DuplicateOfIssueID  pgtype.UUID        `json:"duplicate_of_issue_id"`
-	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
-	DescriptionRevision int64              `json:"description_revision"`
+	ID                          pgtype.UUID        `json:"id"`
+	WorkspaceID                 pgtype.UUID        `json:"workspace_id"`
+	Title                       string             `json:"title"`
+	Description                 pgtype.Text        `json:"description"`
+	Status                      string             `json:"status"`
+	Priority                    string             `json:"priority"`
+	AssigneeType                pgtype.Text        `json:"assignee_type"`
+	AssigneeID                  pgtype.UUID        `json:"assignee_id"`
+	CreatorType                 string             `json:"creator_type"`
+	CreatorID                   pgtype.UUID        `json:"creator_id"`
+	ParentIssueID               pgtype.UUID        `json:"parent_issue_id"`
+	AcceptanceCriteria          []byte             `json:"acceptance_criteria"`
+	ContextRefs                 []byte             `json:"context_refs"`
+	Position                    float64            `json:"position"`
+	DueDate                     pgtype.Date        `json:"due_date"`
+	CreatedAt                   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                   pgtype.Timestamptz `json:"updated_at"`
+	Number                      int32              `json:"number"`
+	ProjectID                   pgtype.UUID        `json:"project_id"`
+	OriginType                  pgtype.Text        `json:"origin_type"`
+	OriginID                    pgtype.UUID        `json:"origin_id"`
+	FirstExecutedAt             pgtype.Timestamptz `json:"first_executed_at"`
+	StartDate                   pgtype.Date        `json:"start_date"`
+	Metadata                    []byte             `json:"metadata"`
+	Stage                       pgtype.Int4        `json:"stage"`
+	Properties                  []byte             `json:"properties"`
+	Revision                    int64              `json:"revision"`
+	LastActivityAt              pgtype.Timestamptz `json:"last_activity_at"`
+	TriageState                 pgtype.Text        `json:"triage_state"`
+	DuplicateOfIssueID          pgtype.UUID        `json:"duplicate_of_issue_id"`
+	RequesterUserID             pgtype.UUID        `json:"requester_user_id"`
+	DescriptionRevision         int64              `json:"description_revision"`
+	ProgramAssignmentGeneration pgtype.UUID        `json:"program_assignment_generation"`
 }
 
 type IssueBlocker struct {
@@ -2017,6 +2019,9 @@ type ProgramRun struct {
 	ResultDigest           pgtype.Text        `json:"result_digest"`
 	CreatedAt              pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
+	ResultCommentID        pgtype.UUID        `json:"result_comment_id"`
+	ResultPublishedAt      pgtype.Timestamptz `json:"result_published_at"`
+	AssignmentGeneration   pgtype.UUID        `json:"assignment_generation"`
 }
 
 type ProgramVersion struct {
@@ -2029,6 +2034,24 @@ type ProgramVersion struct {
 	SourceBytes  int32              `json:"source_bytes"`
 	CreatedBy    pgtype.UUID        `json:"created_by"`
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type ProgramWorkflowEntry struct {
+	ID             pgtype.UUID        `json:"id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	WorkflowID     pgtype.UUID        `json:"workflow_id"`
+	StatusKey      string             `json:"status_key"`
+	ProgramID      pgtype.UUID        `json:"program_id"`
+	ProgramVersion pgtype.Int8        `json:"program_version"`
+	NextStatusKey  string             `json:"next_status_key"`
+	BackStatusKey  string             `json:"back_status_key"`
+	State          string             `json:"state"`
+	Outcome        string             `json:"outcome"`
+	Reason         string             `json:"reason"`
+	RunID          pgtype.UUID        `json:"run_id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
 type Project struct {

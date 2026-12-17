@@ -713,7 +713,8 @@
       "channels": "Мессенджеры",
       "workflows": "Рабочие процессы",
       "voice_input": "Голосовой ввод",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "programs": "Программы"
     },
     "groups": {
       "personal": "Личное",

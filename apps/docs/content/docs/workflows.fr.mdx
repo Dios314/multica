@@ -102,3 +102,20 @@ Pour supprimer un workflow, passez d’abord les projets qui l’utilisent à un
 - [Projets](/projects) — regrouper les tâches qui suivent un workflow.
 - [Actions rapides](/quick-actions) — enregistrer une demande fréquente comme bouton sur une tâche.
 - [Automatisations](/autopilots) — commencer un travail selon un calendrier ou un événement extérieur.
+
+## Confier une étape à un programme
+
+Une étape peut aussi être confiée à un [programme](/programs) enregistré : choisissez **Programme** dans **À l'entrée, confier à** puis un programme dans la section **Programmes**. L'étape ne stocke que l'ID du programme ; renommer le programme ne relance donc pas l'étape.
+
+Une étape de programme affiche un aperçu en lecture seule du programme enregistré au lieu d'un champ de script. Elle ne stocke ni instructions ni routage par instructions ; une écriture qui en fournit est refusée.
+
+Entrer dans l'étape exécute une fois le script enregistré du programme, sans argument ni modèle. Le code de sortie de l'exécution décide où va la tâche :
+
+| Résultat de l'exécution | Où va la tâche |
+|---|---|
+| Sortie normale 0 | Le statut suivant de l'étape |
+| Sortie normale non nulle | Le statut de retour de l'étape |
+| Pas de sortie normale (échec au démarrage, signal, délai) | Nulle part ; l'entrée enregistre un échec explicite |
+| Annulée ou expirée | Nulle part |
+
+Le texte produit ne décide jamais du résultat. Une étape dont le programme ne peut pas être lié (programme désactivé, aucun répertoire approuvé unique, autorité manquante) enregistre une entrée bloquée et ne démarre rien ; la tâche garde le statut défini par le déplacement.

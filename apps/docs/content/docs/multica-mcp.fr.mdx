@@ -100,6 +100,8 @@ Chaque appel applique vos droits de membre, les ACL des projets/documents privé
 
 Les outils Program reflètent l'API : `list_programs` accepte un filtre `name` avec `limit` et `offset` ; `get_program` ne renvoie la source du script que si un gestionnaire du programme passe `include_source` ; `run_program` exige une `idempotency_key` stable côté appelant, afin qu'une requête répétée renvoie l'exécution d'origine au lieu d'en lancer une seconde.
 
+Les outils Issue prennent en charge Program via le même contrat : `create_issue` et `update_issue` acceptent `assignee_type: "program"` avec `assignee_id` (et `suppress_run: true` pour assigner sans lancer d'exécution) ; `add_comment` reconnaît `[@Name](mention://program/<id>)` et renvoie `trigger_outcomes` par cible ; `get_issue` renvoie un résumé sûr en mode racine et le JSON complet à trois clés (`stdout`, `stderr`, `exitcode`) avec `program_id` et `run_id` séparés lors de l'ouverture de `thread_id`.
+
 ### Ressources MCP en lecture seule
 
 Les clients prenant en charge les mentions `@` ou le parcours de ressources peuvent lire directement en Markdown via `resources/templates/list`, `resources/list` (20 éléments actifs récents) et `resources/read` :

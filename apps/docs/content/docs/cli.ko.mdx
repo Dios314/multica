@@ -155,7 +155,9 @@ multica issue comment add MUL-123 --content-file note.md --steer <task-id>
 multica issue comment add MUL-123 --content-file note.md --steer-active
 ```
 
-댓글 본문의 단독 `@이름`은 일반 텍스트입니다. CLI는 이름을 확인하거나 댓글을 변경하거나 명령을 실패 처리하지 않고 stderr에 경고를 표시합니다. 에이전트, 멤버 또는 스쿼드를 멘션하려면 `[@이름](mention://agent/<id>)`처럼 대상 유형과 ID가 포함된 정식 링크를 사용하세요. 코드, 링크, 이메일 주소, 패키지 이름과 경로는 이 진단에서 제외됩니다.
+댓글 본문의 단독 `@이름`은 일반 텍스트입니다. CLI는 이름을 확인하거나 댓글을 변경하거나 명령을 실패 처리하지 않고 stderr에 경고를 표시합니다. 에이전트, 멤버, 스쿼드 또는 Program을 멘션하려면 `[@이름](mention://agent/<id>)` 또는 `[@이름](mention://program/<id>)`처럼 대상 유형과 ID가 포함된 정식 링크를 사용하세요. 코드, 링크, 이메일 주소, 패키지 이름과 경로는 이 진단에서 제외됩니다.
+
+CLI에서 재사용 가능한 Bash Program을 담당자로 지정할 때는 모호한 이름 일치로 다른 대상이 선택되지 않도록 명시적인 `program:<uuid>`(또는 `multica program list --output json`으로 확인한 `--assignee-id` / `--to-id <uuid>`)를 전달하세요. `--no-start`를 추가하면 실행을 시작하지 않고 담당자만 저장합니다. 이슈와 연결된 Program 실행이 종료되면 `stdout`, `stderr`, `exitcode` 3키 JSON 본문과 별도의 `program_id`, `run_id` 필드를 가진 읽기 전용 결과 댓글이 게시됩니다.
 
 다른 에이전트가 위임한 태스크에서 `issue comment add`를 실행하면 `no_agent_route: true`가 반환될 수 있습니다. CLI는 멘션이나 스쿼드 규칙으로 실행된 에이전트가 없다는 안내를 표준 오류에도 출력합니다. 작업을 넘기려던 경우에만 멘션 링크와 기존 깨우기 규칙을 확인하세요. 사람이 보낸 요청에 직접 답하거나 스스로 설정한 깨우기로 실행된 경우에는 이 안내가 표시되지 않습니다. 이전 버전의 서버는 이 필드를 생략합니다.
 
@@ -506,6 +508,8 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 
 ### Core
 
+`workflow handoff set`에서 `--handler`는 저장된 [프로그램](/programs)에 대해 타입 지정 선택자 `program:<uuid>`도 받습니다. 이름으로 프로그램이 선택되지는 않습니다. 프로그램 단계는 지침과 지침 기반 라우팅을 저장하지 않으므로 함께 전달하면 거부됩니다.
+
 | 명령 | 하위 명령 | 용도 | 주요 flag |
 | --- | --- | --- | --- |
 | `issue` | `list` | 태스크 목록 | `--status`, `--include-closed`(기본으로 숨겨지는 취소된 태스크도 포함), `--priority`, `--assignee`, `--project`, `--blocked`(끝나지 않은 선행 작업이나 앞 단계를 기다리는 태스크만), `--updated-since` / `--updated-until`(RFC3339 범위, 함께 지정), `--metadata`(반복 가능), `--property`(반복 가능, `"이름=값"` 또는 `"Score>=3"`, `"Due<2026-01-01"`, `"Notes~=text"` 같은 비교; `__none__`은 미설정과 일치), `--limit`, `--offset`, `--sort`(`property:<이름 또는 id>` 지원), `--full-id`, `--resolve-properties`(JSON 전용; 저장된 id와 함께 속성, 옵션, 멤버 이름을 반환), `--fields`(JSON 전용. 남길 필드를 쉼표로 구분) |
@@ -547,6 +551,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `workflow get/set <project-id>` | 프로젝트에 적용된 워크플로 확인 또는 전환 | `set <project-id> <workflow\|default>`: `--map old=new`(반복 가능), `--dry-run`으로 상태 이전 계획 출력. 전환해도 태스크가 재할당되거나 실행이 시작되지 않음. 관리자와 프로젝트 리드만 가능 |
 | `workflow` | `list/get/create/update/delete` | 워크플로 관리. `get` 등은 ID, ID 접두사, 정확한 이름 또는 `default` 허용. 워크플로가 선언하는 상태는 워크스페이스 카탈로그 항목이며 `issue-status`로 편집 | `create` / `update`: `--name`, `--description`, `--steps-file`(단계 JSON 배열, 전체 교체). `update`: `--map old=new`(반복 가능), `--dry-run`. 편집·삭제는 워크플로 소유자와 워크스페이스 관리자만 가능하며, 프로젝트가 사용 중인 워크플로는 삭제 불가 |
 | | `handoff set <workflow> <status-key>` | 단계의 담당자, 지침, 경로를 변경. `--route-by-instructions` 없이 `--next` 또는 `--back`을 지정하면 고정 경로로 복귀 | `--handler`(`none`, `project_lead`, `creator`, 또는 멤버/에이전트/스쿼드 이름이나 UUID), `--instructions` / `--instructions-file`, `--next`, `--back`, `--route-by-instructions`(에이전트와 스쿼드 전용. 두 고정 경로를 지우고 지침에 따라 다음 단계 선택), `--copy-for-project` |
+
 | `issue-status` | `list/get/create/update/archive` | 모든 워크플로가 사용하는 워크스페이스 상태 카탈로그 관리. 태스크의 현재 상태 변경은 `issue status` 사용 | `create`: `--name`, `--category`, `--color`, `--key`, `--icon`. `update`: `--name`, `--description`, `--color`, `--icon`(빈 값이면 분류 기본값으로 재설정), `--position`. `list`: `--include-archived`. 변경은 워크스페이스 owner/admin 전용 |
 | `label` | `list/get/create/update/delete` | 워크스페이스 라벨 관리 | `list`: `--resource-type`(`issue` 또는 `skill`), `--full-id`; `create`: `--name`, `--color`, `--resource-type`(`issue` 또는 `skill`), `--description` |
 | `property` | `list/get/create/update/archive/unarchive` | 워크스페이스 사용자 지정 속성 관리 | `create`: `--name`, `--type`(`text`, `number`, `select`, `multi_select`, `date`, `checkbox`, `url`, `actor`, `multi_actor`, `multi_text`, `multi_url`), `--option`(반복 가능, select 유형만). `list`: `--include-archived`. 유형은 생성 후 변경 불가 |

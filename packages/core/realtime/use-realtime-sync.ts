@@ -1761,7 +1761,15 @@ export function useRealtimeSync(
       const payload = p as CommentCreatedPayload;
       const { comment, issue_revision: issueRevision } = payload;
       if (!comment?.issue_id) return;
-      invalidateTimeline(comment.issue_id);
+      // Program result comments are broadcast with inert empty content so raw
+      // stdout/stderr never travels over realtime channels; actively refetch
+      // authorized timeline and pinned queries by ID instead.
+      const isProgramResult = comment.author_type === "program" || Boolean(comment.program_run_id);
+      if (isProgramResult) {
+        void qc.invalidateQueries({ queryKey: issueKeys.timeline(comment.issue_id) });
+      } else {
+        invalidateTimeline(comment.issue_id);
+      }
       invalidateCommentFiles(comment.issue_id);
       // A new comment bumps the parent issue's updated_at server-side
       // (MUL-5009), so any open board/list sorted by "Updated date" has
@@ -1788,7 +1796,12 @@ export function useRealtimeSync(
       const payload = p as CommentUpdatedPayload;
       const { comment, issue_revision } = payload;
       if (!comment?.issue_id) return;
-      invalidateTimeline(comment.issue_id);
+      const isProgramResult = comment.author_type === "program" || Boolean(comment.program_run_id);
+      if (isProgramResult) {
+        void qc.invalidateQueries({ queryKey: issueKeys.timeline(comment.issue_id) });
+      } else {
+        invalidateTimeline(comment.issue_id);
+      }
       invalidateCommentFiles(comment.issue_id);
       const wsId = getCurrentWsId();
       if (wsId) {

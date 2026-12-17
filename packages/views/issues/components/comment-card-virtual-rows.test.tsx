@@ -40,7 +40,7 @@ vi.mock("../../common/actor-avatar", () => ({
 }));
 
 vi.mock("../hooks/use-comment-trigger-preview", () => ({
-  useCommentTriggerPreview: () => ({ agents: [], blocked: [] }),
+  useCommentTriggerPreview: () => ({ agents: [], programs: [], blocked: [] }),
 }));
 
 vi.mock("../../editor", async () => ({

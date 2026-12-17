@@ -100,6 +100,8 @@ Todas as chamadas respeitam sua associação ao workspace, ACLs de projetos e do
 
 As ferramentas Program espelham a API: `list_programs` aceita um filtro `name` com `limit` e `offset`; `get_program` só retorna o código do script quando um gerente do programa informa `include_source`; `run_program` exige uma `idempotency_key` estável do chamador, de modo que uma requisição repetida devolve a execução original em vez de iniciar outra.
 
+As ferramentas de Issue seguem o mesmo contrato para Program: `create_issue` e `update_issue` aceitam `assignee_type: "program"` com `assignee_id` (e `suppress_run: true` para atribuir sem iniciar uma execução); `add_comment` reconhece `[@Name](mention://program/<id>)` e retorna `trigger_outcomes` por alvo; `get_issue` retorna resumos seguros no modo raiz e o JSON completo de três chaves (`stdout`, `stderr`, `exitcode`) com `program_id` e `run_id` separados ao expandir `thread_id`.
+
 ### MCP Resources somente leitura
 
 Clientes com suporte a menções `@` ou listagem de recursos podem ler entidades do Multica diretamente em Markdown via `resources/templates/list`, `resources/list` (20 itens ativos recentes) e `resources/read`:

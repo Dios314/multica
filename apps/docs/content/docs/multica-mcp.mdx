@@ -100,6 +100,8 @@ All tool calls enforce your workspace membership, private project/doc access rul
 
 Program tools mirror the API: `list_programs` accepts a `name` filter with `limit` and `offset`; `get_program` returns script source only when a program manager passes `include_source`; `run_program` requires a caller-stable `idempotency_key`, so a repeated request returns the original run instead of starting a second one.
 
+Issue tools support Programs through the same contract: `create_issue` and `update_issue` accept `assignee_type: "program"` with `assignee_id` (and `suppress_run: true` to assign without starting a run); `add_comment` recognizes `[@Name](mention://program/<id>)` and returns per-target `trigger_outcomes`; `get_issue` returns safe summaries in root mode and full three-key JSON results (`stdout`, `stderr`, `exitcode`) with separate `program_id` and `run_id` when expanding `thread_id`.
+
 ### Read-only MCP Resources
 
 Clients that support `@`-mentions or resource browsing can read Multica entities directly as Markdown via `resources/templates/list`, `resources/list` (top 20 active items), and `resources/read`:

@@ -92,7 +92,7 @@ func (h *Handler) isGuest(r *http.Request, workspaceID, userID string) bool {
 // apply the same rule.
 func guestMentionForbidden(content string) bool {
 	for _, m := range util.ParseMentions(content) {
-		if m.Type == "agent" || m.Type == "squad" || m.IsMentionAll() {
+		if m.Type == "agent" || m.Type == "squad" || m.Type == "program" || m.IsMentionAll() {
 			return true
 		}
 	}

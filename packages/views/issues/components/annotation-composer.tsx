@@ -117,7 +117,7 @@ export function AnnotationComposer({
           ariaLabel={t(($) => $.reply.annotations.note_label)}
           placeholder={t(($) => $.reply.annotations.note_placeholder)}
           className="min-h-8 max-h-32 overflow-y-auto px-2 py-1.5"
-          currentIssueId={issueId} showBubbleMenu={false} debounceMs={100}
+          currentIssueId={issueId} mentionIncludePrograms showBubbleMenu={false} debounceMs={100}
           flushPendingOnUnmount
           onUpdate={onChange} onEnter={save} onSubmit={send} />
       </div>

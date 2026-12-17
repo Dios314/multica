@@ -20,6 +20,7 @@ import {
   Settings,
   SlidersHorizontal,
   Tags,
+  Terminal,
   User,
   Users,
   X,
@@ -52,6 +53,7 @@ import { ChannelsTab } from "./channels-tab";
 import { NotificationsTab } from "./notifications-tab";
 import { LabelsTab } from "./labels-tab";
 import { WorkflowsTab } from "../../workflows/workflows-tab";
+import { ProgramsTab } from "../../programs/programs-tab";
 import { PropertiesTab } from "./properties-tab";
 import { QuickActionsTab } from "./quick-actions-tab";
 import { KeyboardShortcutsTab } from "./keyboard-shortcuts-tab";
@@ -246,6 +248,9 @@ export function SettingsPage({ extraDeviceTabs = [] }: SettingsPageProps = {}) {
               <QuickActionsTab />,
               { wide: true },
             ),
+            entry("programs", t(($) => $.page.tabs.programs), Terminal, <ProgramsTab />, {
+              wide: true,
+            }),
           ],
         },
         {

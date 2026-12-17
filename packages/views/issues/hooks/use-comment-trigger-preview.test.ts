@@ -280,6 +280,7 @@ describe("useCommentTriggerPreview", () => {
 
     expect(result.current).toEqual({
       agents: [],
+      programs: [],
       blocked: [],
       hasAllMembersMention: false,
       isCurrent: true,
@@ -300,6 +301,7 @@ describe("useCommentTriggerPreview", () => {
 
     expect(result.current).toEqual({
       agents: [],
+      programs: [],
       blocked: [],
       hasAllMembersMention: true,
       isCurrent: true,

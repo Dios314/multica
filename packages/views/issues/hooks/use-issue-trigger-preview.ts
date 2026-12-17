@@ -4,13 +4,21 @@ import { useMemo } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { issueKeys } from "@multica/core/issues/queries";
-import type { IssueAssigneeType, IssueStatus, IssueTriggerPreviewItem } from "@multica/core/types";
+import type {
+  IssueAssigneeType,
+  IssueStatus,
+  IssueTriggerPreviewBlockedItem,
+  IssueTriggerPreviewItem,
+  IssueTriggerPreviewProgramItem,
+} from "@multica/core/types";
 
 export interface UseIssueTriggerPreviewParams {
   /** Existing issues to evaluate (single assign/status or batch). */
   issueIds?: string[];
   /** Preview a not-yet-persisted issue from assignee/status (create modal). */
   isCreate?: boolean;
+  /** Project the prospective issue belongs to. Program admission needs it. */
+  projectId?: string | null;
   assigneeType?: IssueAssigneeType | null;
   assigneeId?: string | null;
   status?: IssueStatus;
@@ -20,16 +28,23 @@ export interface UseIssueTriggerPreviewParams {
 
 export interface UseIssueTriggerPreviewResult {
   triggers: IssueTriggerPreviewItem[];
+  /** Issues that will start a Program Run instead of an agent run. */
+  programs: IssueTriggerPreviewProgramItem[];
+  /** Prospective Program assignments the server would refuse. */
+  blocked: IssueTriggerPreviewBlockedItem[];
   totalCount: number;
   isLoading: boolean;
 }
 
 const EMPTY: IssueTriggerPreviewItem[] = [];
+const EMPTY_PROGRAMS: IssueTriggerPreviewProgramItem[] = [];
+const EMPTY_BLOCKED: IssueTriggerPreviewBlockedItem[] = [];
 
 function previewSignature(params: UseIssueTriggerPreviewParams): string {
   return JSON.stringify({
     ids: [...(params.issueIds ?? [])].sort(),
     create: params.isCreate ?? false,
+    project: params.projectId ?? null,
     at: params.assigneeType ?? null,
     aid: params.assigneeId ?? null,
     status: params.status ?? null,
@@ -68,6 +83,7 @@ export function useIssueTriggerPreview(
       api.previewIssueTrigger({
         issueIds: params.issueIds,
         isCreate: params.isCreate,
+        projectId: params.projectId,
         assigneeType: params.assigneeType,
         assigneeId: params.assigneeId,
         status: params.status,
@@ -83,6 +99,8 @@ export function useIssueTriggerPreview(
   const triggers = previewQuery.data?.triggers ?? EMPTY;
   return {
     triggers,
+    programs: previewQuery.data?.programs ?? EMPTY_PROGRAMS,
+    blocked: previewQuery.data?.blocked ?? EMPTY_BLOCKED,
     totalCount: previewQuery.data?.total_count ?? 0,
     // Only the first load (no prior data) is "loading"; a background/placeholder
     // refetch is not, so reveal animations gated on this never collapse mid-fetch.

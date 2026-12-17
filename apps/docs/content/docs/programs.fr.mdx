@@ -1,0 +1,52 @@
+---
+title: Programmes
+description: Gérer les programmes Bash enregistrés de l'espace de travail et lire les exécutions produites.
+---
+
+import { Step, Steps } from "fumadocs-ui/components/steps";
+
+Un programme est un script Bash enregistré qu'un espace de travail peut relancer. Il ne prend aucun argument, n'utilise aucun modèle et ne s'exécute que dans un répertoire autorisé par le propriétaire de son daemon.
+
+## Gérer les programmes
+
+Ouvrez **Paramètres → Programmes** dans l'application web ou desktop.
+
+<Steps>
+<Step>
+
+Recherchez par nom et incluez les programmes désactivés si besoin. Chaque ligne affiche l'ID stable du programme, sa version actuelle et son état.
+
+</Step>
+<Step>
+
+Ouvrez un programme pour voir ses métadonnées, sa version actuelle, son empreinte et son historique d'exécutions. Un gestionnaire voit le script enregistré en lecture seule ; un membre qui n'a pas accès au code voit les métadonnées sans le script.
+
+</Step>
+<Step>
+
+Créez un programme avec un nom et un script, ou modifiez son nom, sa description et son script. Chaque script enregistré devient une nouvelle version immuable ; le programme garde son ID.
+
+</Step>
+<Step>
+
+Désactivez un programme pour empêcher toute nouvelle exécution. Le travail en file ne démarre pas, le travail en cours est bloqué et les résultats précédents restent lisibles.
+
+</Step>
+</Steps>
+
+Rien n'est écrit de façon optimiste : un programme, une version et une exécution n'existent qu'une fois le serveur confirmé, et une modification obsolète est refusée avec le message du serveur.
+
+## Lire les exécutions
+
+L'historique d'un programme liste l'ID, l'état, la version épinglée, l'origine et les horodatages de chaque exécution. Ouvrir une exécution montre `stdout`, `stderr` et le code de sortie en texte littéral, avec la troncature indiquée. Une exécution terminée sans sortie normale n'a pas de code de sortie. Une exécution en file ou en cours peut être annulée depuis la même vue.
+
+Les exécutions et résultats que vous n'êtes pas autorisé à lire sont absents.
+
+## Le même programme partout
+
+Un programme créé ou modifié via l'API, la CLI (`multica program`) ou les outils MCP publics est le même programme que celui géré ici. L'ID, la version, la révision, l'état et le résultat sont identiques sur chaque surface.
+
+## Guides associés
+
+- [Workflows](/workflows) — confier une étape de workflow à un programme enregistré.
+- [CLI](/cli) — gérer les programmes en ligne de commande.

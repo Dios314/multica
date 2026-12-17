@@ -51,7 +51,12 @@ func (h *Handler) PinComment(w http.ResponseWriter, r *http.Request) {
 	resp := h.commentResponseWithExtras(r, updated)
 	if !wasPinned {
 		slog.Info("comment pinned", append(logger.RequestAttrs(r), "comment_id", resp.ID)...)
-		h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": resp})
+		broadcastResp := resp
+		if updated.ProgramRunID.Valid || updated.AuthorType == "program" {
+			broadcastResp.Content = ""
+			broadcastResp.ProgramResult = nil
+		}
+		h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": broadcastResp})
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -79,7 +84,12 @@ func (h *Handler) UnpinComment(w http.ResponseWriter, r *http.Request) {
 	resp := h.commentResponseWithExtras(r, updated)
 	if wasPinned {
 		slog.Info("comment unpinned", append(logger.RequestAttrs(r), "comment_id", resp.ID)...)
-		h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": resp})
+		broadcastResp := resp
+		if updated.ProgramRunID.Valid || updated.AuthorType == "program" {
+			broadcastResp.Content = ""
+			broadcastResp.ProgramResult = nil
+		}
+		h.publish(protocol.EventCommentUpdated, workspaceID, actorType, actorID, map[string]any{"comment": broadcastResp})
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -124,12 +134,27 @@ func (h *Handler) pinnedCommentResponses(r *http.Request, issue db.Issue) ([]Com
 		cid := uuidToString(c.ID)
 		resp[i] = commentToResponse(c, reactions[cid], attachments[cid])
 	}
-	return resp, nil
+	projected, err := h.projectProgramResultComments(r.Context(), r, issue, rows, resp, false)
+	if err != nil {
+		return nil, err
+	}
+	return projected, nil
 }
 
 func (h *Handler) commentResponseWithExtras(r *http.Request, c db.Comment) CommentResponse {
 	cid := uuidToString(c.ID)
 	reactions := h.groupReactions(r, []pgtype.UUID{c.ID})
 	attachments := h.groupAttachments(r, []pgtype.UUID{c.ID})
-	return commentToResponse(c, reactions[cid], attachments[cid])
+	resp := commentToResponse(c, reactions[cid], attachments[cid])
+	if c.AuthorType == "program" || c.ProgramRunID.Valid {
+		if issue, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{
+			ID:          c.IssueID,
+			WorkspaceID: c.WorkspaceID,
+		}); err == nil {
+			if projected, pErr := h.projectProgramResultComments(r.Context(), r, issue, []db.Comment{c}, []CommentResponse{resp}, false); pErr == nil && len(projected) == 1 {
+				return projected[0]
+			}
+		}
+	}
+	return resp
 }

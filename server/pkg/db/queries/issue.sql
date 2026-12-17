@@ -173,11 +173,11 @@ RETURNING *;
 -- name: CreateIssue :one
 INSERT INTO issue (
     workspace_id, title, description, status, priority,
-    assignee_type, assignee_id, creator_type, creator_id,
+    assignee_type, assignee_id, program_assignment_generation, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     stage, properties, last_activity_at, id
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+    $1, $2, $3, $4, $5, $6, $7, CASE WHEN $6 = 'program' THEN gen_random_uuid() ELSE NULL END, $8, $9, $10, $11, $12, $13, $14, $15,
     sqlc.narg('stage'), COALESCE(sqlc.narg('properties')::jsonb, '{}'::jsonb), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
 ) RETURNING *;
 
@@ -202,6 +202,12 @@ WITH wakeup_source AS MATERIALIZED (SELECT set_config('multica.source_task_id', 
         COALESCE(sqlc.narg('priority')::text, i.priority) AS next_priority,
         sqlc.narg('assignee_type')::text AS next_assignee_type,
         sqlc.narg('assignee_id')::uuid AS next_assignee_id,
+        CASE
+            WHEN i.assignee_type IS DISTINCT FROM sqlc.narg('assignee_type')::text
+              OR i.assignee_id IS DISTINCT FROM sqlc.narg('assignee_id')::uuid
+            THEN CASE WHEN sqlc.narg('assignee_type')::text = 'program' THEN gen_random_uuid() ELSE NULL END
+            ELSE i.program_assignment_generation
+        END AS next_program_assignment_generation,
         CASE
             -- An explicit position wins. Cross-column drag-and-drop sends
             -- status and position together and means the slot it dropped on.
@@ -283,6 +289,7 @@ UPDATE issue AS i SET
     priority = changed.next_priority,
     assignee_type = changed.next_assignee_type,
     assignee_id = changed.next_assignee_id,
+    program_assignment_generation = changed.next_program_assignment_generation,
     position = changed.next_position,
     start_date = changed.next_start_date,
     due_date = changed.next_due_date,
@@ -403,11 +410,11 @@ RETURNING *;
 -- name: CreateIssueWithOrigin :one
 INSERT INTO issue (
     workspace_id, title, description, status, priority,
-    assignee_type, assignee_id, creator_type, creator_id,
+    assignee_type, assignee_id, program_assignment_generation, creator_type, creator_id,
     parent_issue_id, position, start_date, due_date, number, project_id,
     origin_type, origin_id, stage, properties, last_activity_at, id, requester_user_id
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+    $1, $2, $3, $4, $5, $6, $7, CASE WHEN $6 = 'program' THEN gen_random_uuid() ELSE NULL END, $8, $9, $10, $11, $12, $13, $14, $15,
     sqlc.narg('origin_type'), sqlc.narg('origin_id'), sqlc.narg('stage'), COALESCE(sqlc.narg('properties')::jsonb, '{}'::jsonb), now(), COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()), sqlc.narg('requester_user_id')
 ) RETURNING *;
 
@@ -761,12 +768,19 @@ WHERE id = @id::uuid
   AND workspace_id = @workspace_id::uuid
 FOR UPDATE;
 
+-- name: LockIssueForKeyShare :one
+SELECT * FROM issue WHERE id = $1 AND workspace_id = $2 FOR KEY SHARE;
+
+-- name: LockIssueForNoKeyUpdate :one
+SELECT * FROM issue WHERE id = $1 AND workspace_id = $2 FOR NO KEY UPDATE;
+
 -- name: UpdateIssueAssigneeToAgent :one
 -- Atomically switches an issue's assignee to an agent when a direct-assign
 -- queued run is reassigned to another agent. Workspace_id guards tenancy.
 UPDATE issue
 SET assignee_type = 'agent',
     assignee_id = @agent_id::uuid,
+    program_assignment_generation = NULL,
     revision = revision + CASE WHEN assignee_type IS DISTINCT FROM 'agent' OR assignee_id IS DISTINCT FROM @agent_id::uuid THEN 1 ELSE 0 END,
     last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now()),
     updated_at = now()

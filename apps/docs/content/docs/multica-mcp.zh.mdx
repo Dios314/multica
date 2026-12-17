@@ -100,6 +100,8 @@ multica mcp --workspace <workspace-slug>
 
 Program 工具与 API 保持一致：`list_programs` 支持 `name` 过滤以及 `limit`、`offset`；`get_program` 仅在 Program 管理者显式传入 `include_source` 时返回脚本源码；`run_program` 必须提供调用方稳定的 `idempotency_key`，重复请求会返回原运行而不会新建第二次运行。
 
+Issue 工具沿用同一契约支持 Program：`create_issue` 和 `update_issue` 支持 `assignee_type: "program"` 与 `assignee_id`（以及 `suppress_run: true` 仅更新指派而不启动运行）；`add_comment` 识别 `[@Name](mention://program/<id>)` 并返回每个目标的 `trigger_outcomes`；`get_issue` 在根列表模式下返回安全摘要，展开 `thread_id` 时返回完整的三键 JSON 结果（`stdout`、`stderr`、`exitcode`）以及独立的 `program_id` 和 `run_id`。
+
 ### 只读 MCP Resources
 
 支持 `@` 引用或资源浏览的客户端可通过 `resources/templates/list`、`resources/list`（返回最近活跃的 20 条资源）与 `resources/read` 以 Markdown 格式直接读取：

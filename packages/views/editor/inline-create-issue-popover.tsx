@@ -31,6 +31,7 @@ import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import type { Issue, IssueAssigneeType, IssueStatus } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { useActorName } from "@multica/core/workspace/hooks";
+import { useProgramName } from "@multica/core/programs";
 import { ActorAvatar } from "../common/actor-avatar";
 import { PillButton } from "../common/pill-button";
 import { useT } from "../i18n";
@@ -102,6 +103,7 @@ export function InlineCreateIssuePopover({
   const [status, setStatus] = useState<IssueStatus>("todo");
   const [assigneeType, setAssigneeType] = useState<IssueAssigneeType | undefined>(undefined);
   const [assigneeId, setAssigneeId] = useState<string | undefined>(undefined);
+  const programName = useProgramName(wsId, assigneeType === "program" ? assigneeId : null);
   const [statusOpen, setStatusOpen] = useState(false);
   const [assigneeOpen, setAssigneeOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -267,7 +269,7 @@ export function InlineCreateIssuePopover({
 
   const assigneeLabel =
     assigneeType && assigneeId
-      ? getActorName(assigneeType, assigneeId)
+      ? (assigneeType === "program" ? programName : null) ?? getActorName(assigneeType, assigneeId)
       : tIssues(($) => $.pickers.assignee.trigger_unassigned);
 
   const content = (
@@ -360,11 +362,12 @@ export function InlineCreateIssuePopover({
         />
       </div>
 
-      {(assigneeType === "agent" || assigneeType === "squad") && assigneeId && (
+      {(assigneeType === "agent" || assigneeType === "squad" || assigneeType === "program") && assigneeId && (
         <CreateRunHint
           assigneeType={assigneeType}
           assigneeId={assigneeId}
           status={status}
+          projectId={null}
           className="px-0.5 py-0"
         />
       )}

@@ -51,7 +51,7 @@ vi.mock("../../common/actor-avatar", () => ({
 // The trigger-preview chips have their own suite; inert here so this file
 // stays about the edit gate.
 vi.mock("../hooks/use-comment-trigger-preview", () => ({
-  useCommentTriggerPreview: () => ({ agents: [], blocked: [] }),
+  useCommentTriggerPreview: () => ({ agents: [], programs: [], blocked: [] }),
 }));
 
 vi.mock("../../editor", async () => ({

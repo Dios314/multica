@@ -701,7 +701,8 @@
       "code": "Código",
       "workflows": "Flujos de trabajo",
       "voice_input": "Entrada de voz",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "programs": "Programas"
     },
     "groups": {
       "personal": "Personal",

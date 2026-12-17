@@ -372,6 +372,15 @@ export function WorkflowEditorPage({
   };
 
   const save = async (mapping?: Record<string, string>) => {
+    // A step whose stored handler this build cannot represent must never be
+    // written back as the degraded "none" it renders as.
+    const unrepresentable = columns
+      .map((c) => draft.handoffs[c.id]?.handler.unknown_type)
+      .find((type): type is string => Boolean(type));
+    if (unrepresentable) {
+      toast.error(t(($) => $.workflows.handoff.unknown_handler, { type: unrepresentable }));
+      return;
+    }
     const steps: IssueWorkflowStepInput[] = columns.map((c) => {
       const h = savedPart(draft.handoffs[c.id]);
       const handoff = hasHandoff(h)

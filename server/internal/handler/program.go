@@ -122,18 +122,19 @@ type ProgramRunResponse struct {
 // shared by the manual API now and trusted Issue, Workflow, and Autopilot
 // callers in subsequent changes.
 type AdmitProgramRunInput struct {
-	WorkspaceID       pgtype.UUID
-	ProgramID         pgtype.UUID
-	ProjectID         pgtype.UUID
-	ProjectResourceID pgtype.UUID
-	SourceKind        string // manual | issue | workflow | autopilot
-	SourceID          string
-	EventID           string
-	IssueID           pgtype.UUID // required for "issue", must be invalid for "manual"
-	ActorType         string
-	ActorID           pgtype.UUID
-	UserID            pgtype.UUID
-	Principals        []pgtype.UUID
+	WorkspaceID          pgtype.UUID
+	ProgramID            pgtype.UUID
+	ProjectID            pgtype.UUID
+	ProjectResourceID    pgtype.UUID
+	SourceKind           string // manual | issue | workflow | autopilot
+	SourceID             string
+	EventID              string
+	IssueID              pgtype.UUID // required for "issue", must be invalid for "manual"
+	AssignmentGeneration pgtype.UUID // set only for Issue assignment Runs, NULL for mentions/manual
+	ActorType            string
+	ActorID              pgtype.UUID
+	UserID               pgtype.UUID
+	Principals           []pgtype.UUID
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -222,6 +223,19 @@ func programToSummary(p db.Program) ProgramSummaryResponse {
 	}
 }
 
+// programDisplayName names a workspace Program for briefs and previews; empty
+// when the workspace has no such Program.
+func (h *Handler) programDisplayName(ctx context.Context, workspaceID, id pgtype.UUID) string {
+	prog, err := h.Queries.GetProgramInWorkspace(ctx, db.GetProgramInWorkspaceParams{
+		WorkspaceID: workspaceID,
+		ID:          id,
+	})
+	if err != nil {
+		return ""
+	}
+	return prog.Name
+}
+
 func programRunToResponse(r db.ProgramRun) ProgramRunResponse {
 	var exitCode *int32
 	if r.ResultExitcode.Valid {
@@ -270,42 +284,42 @@ type programCallerContext struct {
 	principals []pgtype.UUID
 }
 
-// resolveProgramCaller validates non-guest workspace membership for the caller
-// and every delegated principal (for agent task tokens), computing the capped
-// workspace role so a delegated request cannot exceed its principals.
-func (h *Handler) resolveProgramCaller(w http.ResponseWriter, r *http.Request) (programCallerContext, bool) {
-	userID, ok := requireUserID(w, r)
-	if !ok {
-		return programCallerContext{}, false
+// resolveProgramCallerFromRequest validates non-guest workspace membership for
+// the caller and every delegated principal (for agent task tokens), computing
+// the capped workspace role so a delegated request cannot exceed its principals.
+// Shared by manual Program HTTP endpoints and Issue/comment Program triggers.
+func (h *Handler) resolveProgramCallerFromRequest(ctx context.Context, q *db.Queries, r *http.Request, wsIDRaw string) (programCallerContext, error) {
+	userID := requestUserID(r)
+	if userID == "" {
+		return programCallerContext{}, &programHTTPError{status: http.StatusUnauthorized, code: "unauthorized", message: "unauthorized"}
 	}
-	wsID := h.resolveWorkspaceID(r)
-	wsUUID, ok := parseUUIDOrBadRequest(w, wsID, "workspace_id")
-	if !ok {
-		return programCallerContext{}, false
+	wsUUID, err := util.ParseUUID(wsIDRaw)
+	if err != nil {
+		return programCallerContext{}, &programHTTPError{status: http.StatusBadRequest, code: "invalid_request", message: "invalid workspace_id"}
 	}
-	userUUID, ok := parseUUIDOrBadRequest(w, userID, "user_id")
-	if !ok {
-		return programCallerContext{}, false
+	userUUID, err := util.ParseUUID(userID)
+	if err != nil {
+		return programCallerContext{}, &programHTTPError{status: http.StatusBadRequest, code: "invalid_request", message: "invalid user_id"}
 	}
-	ctx := r.Context()
-	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+	member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID:      userUUID,
 		WorkspaceID: wsUUID,
 	})
 	if err != nil {
-		writeError(w, http.StatusNotFound, "workspace not found")
-		return programCallerContext{}, false
+		if errors.Is(err, pgx.ErrNoRows) {
+			return programCallerContext{}, &programHTTPError{status: http.StatusNotFound, code: "not_found", message: "workspace not found"}
+		}
+		return programCallerContext{}, err
 	}
 	if projectaccess.IsGuestRole(member.Role) {
-		writeProgramJSONError(w, http.StatusForbidden, "guest_forbidden", "guests cannot access workspace programs")
-		return programCallerContext{}, false
+		return programCallerContext{}, &programHTTPError{status: http.StatusForbidden, code: "guest_forbidden", message: "guests cannot access workspace programs"}
 	}
 
+	wsID := uuidToString(wsUUID)
 	actorType, actorIDStr := h.resolveActor(r, userID, wsID)
 	actorUUID, err := util.ParseUUID(actorIDStr)
 	if err != nil {
-		writeProgramJSONError(w, http.StatusForbidden, "ambiguous_identity", "unable to resolve caller identity")
-		return programCallerContext{}, false
+		return programCallerContext{}, &programHTTPError{status: http.StatusForbidden, code: "ambiguous_identity", message: "unable to resolve caller identity"}
 	}
 
 	principals := []pgtype.UUID{userUUID}
@@ -317,14 +331,12 @@ func (h *Handler) resolveProgramCaller(w http.ResponseWriter, r *http.Request) (
 	effectiveRole := member.Role
 
 	if run, isRun := middleware.TaskRunFromContext(ctx); isRun {
-		capped, capErr := run.CapRole(ctx, h.Queries, member)
+		capped, capErr := run.CapRole(ctx, q, member)
 		if capErr != nil {
-			writeProgramJSONError(w, http.StatusForbidden, "access_revoked", "a principal behind this agent run is no longer a workspace member")
-			return programCallerContext{}, false
+			return programCallerContext{}, &programHTTPError{status: http.StatusForbidden, code: "access_revoked", message: "a principal behind this agent run is no longer a workspace member"}
 		}
 		if projectaccess.IsGuestRole(capped.Role) {
-			writeProgramJSONError(w, http.StatusForbidden, "guest_forbidden", "guests cannot access workspace programs")
-			return programCallerContext{}, false
+			return programCallerContext{}, &programHTTPError{status: http.StatusForbidden, code: "guest_forbidden", message: "guests cannot access workspace programs"}
 		}
 		effectiveRole = capped.Role
 		for _, p := range run.People() {
@@ -332,13 +344,12 @@ func (h *Handler) resolveProgramCaller(w http.ResponseWriter, r *http.Request) (
 		}
 	}
 	if actorType == "agent" {
-		ag, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+		ag, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
 			ID:          actorUUID,
 			WorkspaceID: wsUUID,
 		})
 		if err != nil || ag.ArchivedAt.Valid {
-			writeProgramJSONError(w, http.StatusForbidden, "access_revoked", "acting agent is unavailable")
-			return programCallerContext{}, false
+			return programCallerContext{}, &programHTTPError{status: http.StatusForbidden, code: "access_revoked", message: "acting agent is unavailable"}
 		}
 		if ag.OwnerID.Valid {
 			addPrincipal(ag.OwnerID)
@@ -347,25 +358,46 @@ func (h *Handler) resolveProgramCaller(w http.ResponseWriter, r *http.Request) (
 
 	// Verify every principal is a current non-guest workspace member.
 	for _, p := range principals {
-		pm, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		pm, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 			UserID:      p,
 			WorkspaceID: wsUUID,
 		})
 		if err != nil || projectaccess.IsGuestRole(pm.Role) {
-			writeProgramJSONError(w, http.StatusForbidden, "access_revoked", "delegated principal lacks workspace access")
-			return programCallerContext{}, false
+			return programCallerContext{}, &programHTTPError{status: http.StatusForbidden, code: "access_revoked", message: "delegated principal lacks workspace access"}
 		}
 	}
 
 	return programCallerContext{
 		wsUUID:     wsUUID,
-		wsID:       uuidToString(wsUUID),
+		wsID:       wsID,
 		userUUID:   userUUID,
 		actorType:  actorType,
 		actorUUID:  actorUUID,
 		role:       effectiveRole,
 		principals: principals,
-	}, true
+	}, nil
+}
+
+// resolveProgramCaller validates non-guest workspace membership for the caller
+// and every delegated principal (for agent task tokens), computing the capped
+// workspace role so a delegated request cannot exceed its principals.
+func (h *Handler) resolveProgramCaller(w http.ResponseWriter, r *http.Request) (programCallerContext, bool) {
+	if _, ok := requireUserID(w, r); !ok {
+		return programCallerContext{}, false
+	}
+	wsID := h.resolveWorkspaceID(r)
+	if _, ok := parseUUIDOrBadRequest(w, wsID, "workspace_id"); !ok {
+		return programCallerContext{}, false
+	}
+	caller, err := h.resolveProgramCallerFromRequest(r.Context(), h.Queries, r, wsID)
+	if err != nil {
+		if writeProgramHTTPErr(w, err) {
+			return programCallerContext{}, false
+		}
+		writeError(w, http.StatusInternalServerError, "failed to verify workspace membership")
+		return programCallerContext{}, false
+	}
+	return caller, true
 }
 
 func isProgramManager(caller programCallerContext, prog db.Program) bool {
@@ -1111,16 +1143,19 @@ func (h *Handler) DisableProgram(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to commit program disable")
 		return
 	}
+	h.publishPendingProgramResultsBestEffort(ctx)
 
 	writeJSON(w, http.StatusOK, programToSummary(disabled))
 }
 
 // ── Shared Transactional Run Admission & Run HTTP Handlers ──────────────────
 
-// AdmitProgramRun is the single transactional Run admission boundary used by
-// manual API requests and future Issue, Workflow, and Autopilot triggers.
+// AdmitProgramRunWithQueries is the transaction-aware Run admission core shared
+// by manual execution and enclosing Issue / comment transactions. It never
+// opens or commits a transaction and uses conflict-safe insertion so a
+// concurrent origin replay never aborts the caller's surrounding transaction.
 // Returns (run, replayed, error).
-func (h *Handler) AdmitProgramRun(ctx context.Context, in AdmitProgramRunInput) (db.ProgramRun, bool, error) {
+func (h *Handler) AdmitProgramRunWithQueries(ctx context.Context, qtx *db.Queries, in AdmitProgramRunInput) (db.ProgramRun, bool, error) {
 	switch in.SourceKind {
 	case "manual":
 		if in.IssueID.Valid {
@@ -1153,16 +1188,9 @@ func (h *Handler) AdmitProgramRun(ctx context.Context, in AdmitProgramRunInput) 
 		issueIDStr,
 	)
 
-	tx, err := h.TxStarter.Begin(ctx)
-	if err != nil {
-		return db.ProgramRun{}, false, err
-	}
-	defer tx.Rollback(ctx)
-	qtx := h.Queries.WithTx(tx)
-
 	// 1. Validate project, resource, daemon ownership, positive directory
 	//    authorization, and every initiating principal's authority BEFORE
-	//    checking for an existing event replay (AC04).
+	//    checking for an existing event replay (AC04/AC05).
 	pr, err := qtx.GetProjectResourceInWorkspace(ctx, db.GetProjectResourceInWorkspaceParams{
 		ID:          in.ProjectResourceID,
 		WorkspaceID: in.WorkspaceID,
@@ -1178,7 +1206,7 @@ func (h *Handler) AdmitProgramRun(ctx context.Context, in AdmitProgramRunInput) 
 		return db.ProgramRun{}, false, err
 	}
 
-	// If an issue_id is supplied (future Issue/Workflow/Autopilot origins), verify
+	// If an issue_id is supplied (Issue/Workflow/Autopilot origins), verify
 	// it belongs to this workspace and project.
 	if in.IssueID.Valid {
 		iss, err := qtx.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
@@ -1203,9 +1231,6 @@ func (h *Handler) AdmitProgramRun(ctx context.Context, in AdmitProgramRunInput) 
 				code:    "event_target_conflict",
 				message: "event identity was already used for a different program or target",
 			}
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return db.ProgramRun{}, false, err
 		}
 		return existing, true, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -1243,9 +1268,11 @@ func (h *Handler) AdmitProgramRun(ctx context.Context, in AdmitProgramRunInput) 
 		return db.ProgramRun{}, false, &programHTTPError{status: http.StatusConflict, code: "program_integrity_error", message: "program script version failed integrity check"}
 	}
 
-	// 4. Insert durable Run pinned to prog.CurrentVersion. Handle concurrent race
-	//    on uq_program_run_ws_origin_event cleanly without leaking partial work.
-	run, err := qtx.CreateProgramRun(ctx, db.CreateProgramRunParams{
+	// 4. Conflict-safe durable insert pinned to prog.CurrentVersion. On a
+	//    concurrent duplicate of (workspace_id, source_kind, source_id, event_id),
+	//    ON CONFLICT DO NOTHING returns pgx.ErrNoRows without aborting an
+	//    enclosing transaction, and we reload and check target_fingerprint.
+	run, err := qtx.InsertProgramRunOrNothing(ctx, db.InsertProgramRunOrNothingParams{
 		ID:                     dbid.NewV7(),
 		WorkspaceID:            in.WorkspaceID,
 		ProgramID:              prog.ID,
@@ -1260,40 +1287,56 @@ func (h *Handler) AdmitProgramRun(ctx context.Context, in AdmitProgramRunInput) 
 		SourceID:               sourceID,
 		EventID:                eventID,
 		IssueID:                in.IssueID,
+		AssignmentGeneration:   in.AssignmentGeneration,
 		TargetFingerprint:      targetFP,
 		InitiatorActorType:     in.ActorType,
 		InitiatorActorID:       in.ActorID,
 		InitiatorUserID:        in.UserID,
 		InitiatingPrincipalIds: in.Principals,
 	})
-	if err != nil {
-		if isUniqueViolation(err) {
-			_ = tx.Rollback(ctx)
-			existing, getErr := h.Queries.GetProgramRunByOriginEvent(ctx, db.GetProgramRunByOriginEventParams{
-				WorkspaceID: in.WorkspaceID,
-				SourceKind:  in.SourceKind,
-				SourceID:    sourceID,
-				EventID:     eventID,
-			})
-			if getErr != nil {
-				return db.ProgramRun{}, false, err
-			}
-			if !bytes.Equal(existing.TargetFingerprint, targetFP) {
-				return db.ProgramRun{}, false, &programHTTPError{
-					status:  http.StatusConflict,
-					code:    "event_target_conflict",
-					message: "event identity was already used for a different program or target",
-				}
-			}
-			return existing, true, nil
+	if errors.Is(err, pgx.ErrNoRows) {
+		existing, getErr := qtx.GetProgramRunByOriginEvent(ctx, db.GetProgramRunByOriginEventParams{
+			WorkspaceID: in.WorkspaceID,
+			SourceKind:  in.SourceKind,
+			SourceID:    sourceID,
+			EventID:     eventID,
+		})
+		if getErr != nil {
+			return db.ProgramRun{}, false, getErr
 		}
-		return db.ProgramRun{}, false, err
+		if !bytes.Equal(existing.TargetFingerprint, targetFP) {
+			return db.ProgramRun{}, false, &programHTTPError{
+				status:  http.StatusConflict,
+				code:    "event_target_conflict",
+				message: "event identity was already used for a different program or target",
+			}
+		}
+		return existing, true, nil
 	}
-
-	if err := tx.Commit(ctx); err != nil {
+	if err != nil {
 		return db.ProgramRun{}, false, err
 	}
 	return run, false, nil
+}
+
+// AdmitProgramRun is the standalone transactional wrapper around
+// AdmitProgramRunWithQueries used by the manual API.
+func (h *Handler) AdmitProgramRun(ctx context.Context, in AdmitProgramRunInput) (db.ProgramRun, bool, error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return db.ProgramRun{}, false, err
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+
+	run, replayed, err := h.AdmitProgramRunWithQueries(ctx, qtx, in)
+	if err != nil {
+		return db.ProgramRun{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return db.ProgramRun{}, false, err
+	}
+	return run, replayed, nil
 }
 
 // CreateProgramRun handles POST /api/programs/{id}/runs (manual execution).
@@ -1446,7 +1489,7 @@ func (h *Handler) ListProgramRuns(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]ProgramRunResponse, 0, len(rows))
 	for _, row := range rows {
-		if !hidden.CanSeeProject(row.ProjectID) {
+		if !h.canReadProgramRun(ctx, h.Queries, hidden, row) {
 			continue
 		}
 		out = append(out, programRunToResponse(row))
@@ -1455,6 +1498,27 @@ func (h *Handler) ListProgramRuns(w http.ResponseWriter, r *http.Request) {
 		"runs":  out,
 		"total": len(out),
 	})
+}
+
+// canReadProgramRun enforces the intersection of original Run project access
+// and current Issue visibility for Issue-linked Runs (AC05).
+func (h *Handler) canReadProgramRun(ctx context.Context, q *db.Queries, hidden projectaccess.Hidden, run db.ProgramRun) bool {
+	if !hidden.CanSeeProject(run.ProjectID) {
+		return false
+	}
+	if !run.IssueID.Valid {
+		return true
+	}
+	issue, err := q.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
+		ID:          run.IssueID,
+		WorkspaceID: run.WorkspaceID,
+	})
+	if err != nil {
+		// If the Issue was deleted, original Run project visibility still gates
+		// historical Run inspection; any DB error fails closed.
+		return errors.Is(err, pgx.ErrNoRows)
+	}
+	return hidden.CanSeeProject(issue.ProjectID)
 }
 
 // GetProgramRun handles GET /api/program-runs/{id}.
@@ -1480,7 +1544,12 @@ func (h *Handler) GetProgramRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load program run")
 		return
 	}
-	if !h.requireProjectVisible(w, r, caller.wsID, run.ProjectID, http.StatusNotFound, "program run not found") {
+	hidden, ok := h.requestHiddenProjects(w, r, caller.wsID)
+	if !ok {
+		return
+	}
+	if !h.canReadProgramRun(ctx, h.Queries, hidden, run) {
+		writeError(w, http.StatusNotFound, "program run not found")
 		return
 	}
 	writeJSON(w, http.StatusOK, programRunToResponse(run))
@@ -1519,7 +1588,20 @@ func (h *Handler) CancelProgramRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify current project visibility for every caller principal under lock.
+	// Verify current project visibility AND current Issue visibility (for
+	// Issue-linked Runs) for every caller principal under lock (AC05).
+	var linkedIssue *db.Issue
+	if locked.IssueID.Valid {
+		if iss, issErr := qtx.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
+			ID:          locked.IssueID,
+			WorkspaceID: caller.wsUUID,
+		}); issErr == nil {
+			linkedIssue = &iss
+		} else if !errors.Is(issErr, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to check issue scope")
+			return
+		}
+	}
 	for _, p := range caller.principals {
 		m, mErr := qtx.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 			UserID:      p,
@@ -1531,6 +1613,10 @@ func (h *Handler) CancelProgramRun(w http.ResponseWriter, r *http.Request) {
 		}
 		hidden, hErr := projectaccess.ForMember(ctx, qtx, m)
 		if hErr != nil || !hidden.CanSeeProject(locked.ProjectID) {
+			writeError(w, http.StatusNotFound, "program run not found")
+			return
+		}
+		if linkedIssue != nil && !hidden.CanSeeProject(linkedIssue.ProjectID) {
 			writeError(w, http.StatusNotFound, "program run not found")
 			return
 		}
@@ -1567,9 +1653,16 @@ func (h *Handler) CancelProgramRun(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to settle expired run")
 			return
 		}
+		if err := markProgramWorkflowEntryPendingInTx(ctx, qtx, expired.WorkspaceID, expired.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to mark program workflow entry pending")
+			return
+		}
 		if err := tx.Commit(ctx); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to commit")
 			return
+		}
+		if expired.IssueID.Valid {
+			h.afterProgramRunSettled(ctx, expired.WorkspaceID, expired.ID)
 		}
 		writeJSON(w, http.StatusOK, programRunToResponse(expired))
 		return
@@ -1596,9 +1689,16 @@ func (h *Handler) CancelProgramRun(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "failed to cancel run")
 			return
 		}
+		if err := markProgramWorkflowEntryPendingInTx(ctx, qtx, cancelled.WorkspaceID, cancelled.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to mark program workflow entry pending")
+			return
+		}
 		if err := tx.Commit(ctx); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to commit cancel")
 			return
+		}
+		if cancelled.IssueID.Valid {
+			h.afterProgramRunSettled(ctx, cancelled.WorkspaceID, cancelled.ID)
 		}
 		writeJSON(w, http.StatusOK, programRunToResponse(cancelled))
 		return
@@ -1666,6 +1766,9 @@ func lockedRowToProgramRun(r db.GetProgramRunInWorkspaceForUpdateRow) db.Program
 		ResultStderrTruncated:  r.ResultStderrTruncated,
 		ResultReason:           r.ResultReason,
 		ResultDigest:           r.ResultDigest,
+		ResultCommentID:        r.ResultCommentID,
+		ResultPublishedAt:      r.ResultPublishedAt,
+		AssignmentGeneration:   r.AssignmentGeneration,
 		CreatedAt:              r.CreatedAt,
 		UpdatedAt:              r.UpdatedAt,
 	}
@@ -1691,6 +1794,12 @@ func (h *Handler) RecoverProgramRuns(ctx context.Context) (expiredStarted int64,
 	requeuedUnstarted, err = h.Queries.RequeueOverdueUnstartedProgramRuns(ctx)
 	if err != nil {
 		return expiredStarted, 0, err
+	}
+	if _, err := h.DrainProgramWorkflowTransitions(ctx); err != nil {
+		return expiredStarted, requeuedUnstarted, err
+	}
+	if _, err := h.PublishPendingProgramResults(ctx); err != nil {
+		return expiredStarted, requeuedUnstarted, err
 	}
 	return expiredStarted, requeuedUnstarted, nil
 }

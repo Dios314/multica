@@ -145,6 +145,9 @@ func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request
 	grouped := h.groupAttachments(r, []pgtype.UUID{comment.ID})
 	resp := commentToResponse(comment, nil, grouped[uuidToString(comment.ID)])
 	resp.IssueRevision = c.issueRevision
+	if programOutcomes := h.replayProgramCommentOutcomes(r.Context(), r, comment); len(programOutcomes) > 0 {
+		resp.TriggerOutcomes = programOutcomes
+	}
 	slog.Info("comment create replayed", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", uuidToString(comment.IssueID))...)
 	w.Header().Set(commentIdempotencyReplayedHeader, "true")
 	writeJSON(w, http.StatusOK, resp)

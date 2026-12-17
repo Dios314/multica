@@ -396,6 +396,14 @@ import {
   EMPTY_ISSUE_TABLE_GROUPS_RESPONSE,
   EMPTY_ISSUE_TABLE_ROWS_RESPONSE,
   EMPTY_LIST_ISSUES_RESPONSE,
+  EMPTY_LIST_PROGRAMS_RESPONSE,
+  ListProgramsResponseSchema,
+  ProgramDetailSchema,
+  EMPTY_PROGRAM_DETAIL,
+  ProgramRunSchema,
+  EMPTY_PROGRAM_RUN,
+  ListProgramRunsResponseSchema,
+  EMPTY_LIST_PROGRAM_RUNS_RESPONSE,
   EMPTY_SEARCH_ISSUES_RESPONSE,
   EMPTY_SEARCH_PROJECTS_RESPONSE,
   EMPTY_SQUAD,
@@ -2326,6 +2334,7 @@ export class ApiClient {
       body: JSON.stringify({
         ...(params.issueIds?.length ? { issue_ids: params.issueIds } : {}),
         ...(params.isCreate ? { is_create: true } : {}),
+        ...(params.projectId ? { project_id: params.projectId } : {}),
         ...(params.assigneeType ? { assignee_type: params.assigneeType } : {}),
         ...(params.assigneeId ? { assignee_id: params.assigneeId } : {}),
         ...(params.status ? { status: params.status } : {}),
@@ -5928,6 +5937,113 @@ export class ApiClient {
     await this.fetch("/api/pins/reorder", {
       method: "PUT",
       body: JSON.stringify(data),
+    });
+  }
+
+  // Programs (metadata summaries only; never requests script source).
+  async listPrograms(params?: {
+    name?: string;
+    include_disabled?: boolean;
+    limit?: number;
+    offset?: number;
+  }): Promise<import("../types").ListProgramsResponse> {
+    const query = new URLSearchParams();
+    if (params?.name) query.set("name", params.name);
+    if (params?.include_disabled !== undefined) {
+      query.set("include_disabled", params.include_disabled ? "true" : "false");
+    }
+    if (params?.limit !== undefined) query.set("limit", String(params.limit));
+    if (params?.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    const raw = await this.fetch<unknown>(`/api/programs${qs ? `?${qs}` : ""}`);
+    return parseWithFallback(raw, ListProgramsResponseSchema, EMPTY_LIST_PROGRAMS_RESPONSE, {
+      endpoint: "GET /api/programs",
+    });
+  }
+
+  async createProgram(data: {
+    name: string;
+    description?: string;
+    script: string;
+  }): Promise<import("../types").ProgramDetail> {
+    const raw = await this.fetch<unknown>("/api/programs", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, ProgramDetailSchema, EMPTY_PROGRAM_DETAIL, {
+      endpoint: "POST /api/programs",
+    });
+  }
+
+  async getProgram(
+    id: string,
+    params?: { include_source?: boolean },
+  ): Promise<import("../types").ProgramDetail> {
+    const query = new URLSearchParams();
+    if (params?.include_source) query.set("include_source", "true");
+    const qs = query.toString();
+    const raw = await this.fetch<unknown>(`/api/programs/${id}${qs ? `?${qs}` : ""}`);
+    return parseWithFallback(raw, ProgramDetailSchema, EMPTY_PROGRAM_DETAIL, {
+      endpoint: "GET /api/programs/{id}",
+    });
+  }
+
+  async updateProgram(
+    id: string,
+    data: {
+      expected_revision: number;
+      name?: string;
+      description?: string;
+      script?: string;
+    },
+  ): Promise<import("../types").ProgramDetail> {
+    const raw = await this.fetch<unknown>(`/api/programs/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, ProgramDetailSchema, EMPTY_PROGRAM_DETAIL, {
+      endpoint: "PUT /api/programs/{id}",
+    });
+  }
+
+  async disableProgram(
+    id: string,
+    data: { expected_revision: number },
+  ): Promise<import("../types").ProgramDetail> {
+    const raw = await this.fetch<unknown>(`/api/programs/${id}/disable`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    return parseWithFallback(raw, ProgramDetailSchema, EMPTY_PROGRAM_DETAIL, {
+      endpoint: "POST /api/programs/{id}/disable",
+    });
+  }
+
+  async listProgramRuns(
+    programId: string,
+    params?: { limit?: number; offset?: number },
+  ): Promise<import("../types").ListProgramRunsResponse> {
+    const query = new URLSearchParams();
+    if (params?.limit !== undefined) query.set("limit", String(params.limit));
+    if (params?.offset !== undefined) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    const raw = await this.fetch<unknown>(`/api/programs/${programId}/runs${qs ? `?${qs}` : ""}`);
+    return parseWithFallback(raw, ListProgramRunsResponseSchema, EMPTY_LIST_PROGRAM_RUNS_RESPONSE, {
+      endpoint: "GET /api/programs/{id}/runs",
+    });
+  }
+
+  async getProgramRun(runId: string): Promise<import("../types").ProgramRun> {
+    const raw = await this.fetch<unknown>(`/api/program-runs/${runId}`);
+    return parseWithFallback(raw, ProgramRunSchema, EMPTY_PROGRAM_RUN, {
+      endpoint: "GET /api/program-runs/{id}",
+    });
+  }
+
+  async cancelProgramRun(runId: string): Promise<import("../types").ProgramRun> {
+    const raw = await this.fetch<unknown>(`/api/program-runs/${runId}/cancel`, { method: "POST" });
+    return parseWithFallback(raw, ProgramRunSchema, EMPTY_PROGRAM_RUN, {
+      endpoint: "POST /api/program-runs/{id}/cancel",
     });
   }
 

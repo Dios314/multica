@@ -144,5 +144,22 @@
   },
   "navigation": {
     "open_in_new_tab": "在新标签页打开"
+  },
+  "program_result": {
+    "program": "Program",
+    "state_succeeded": "成功",
+    "state_failed": "失败",
+    "state_cancelled": "已取消",
+    "state_expired": "已过期",
+    "state_unknown": "未知状态",
+    "exit_code": "退出码 {{code}}",
+    "exit_none": "无退出码",
+    "exit_unavailable": "退出码不可用",
+    "stdout": "标准输出",
+    "stderr": "标准错误",
+    "stream_empty": "无输出",
+    "stream_unavailable": "不可用",
+    "truncated": "已截断",
+    "body_unavailable": "无法读取该结果。"
   }
 }

@@ -489,3 +489,135 @@ func TestProjectWorkflowSetMappingRequiredKeepsLargePlan(t *testing.T) {
 		t.Fatalf("plan.required has %d rows, want 45", len(rows))
 	}
 }
+
+const testProgramUUID = "66666666-6666-6666-6666-666666666666"
+
+// programWorkflowTestServer serves the same workspace plus one enabled Program
+// whose name collides with the agent's step name.
+func programWorkflowTestServer(t *testing.T) (*httptest.Server, *[]recordedRequest) {
+	t.Helper()
+	var mu sync.Mutex
+	var reqs []recordedRequest
+	review := map[string]any{
+		"id": testWorkflowUUID, "name": "Review flow", "is_default": false,
+		"project_ids": []any{},
+		"steps": []any{
+			map[string]any{"status_key": "todo", "handler": map[string]any{"type": "none"}},
+			map[string]any{
+				"status_key": "in_progress", "handler": map[string]any{"type": "agent", "id": testAgentUUID},
+				"instructions": "Build it", "next_status_key": "done",
+			},
+			map[string]any{"status_key": "done", "handler": map[string]any{"type": "none"}},
+		},
+	}
+	programs := map[string]any{
+		"programs": []any{
+			map[string]any{"id": testProgramUUID, "name": "Build it", "kind": "bash", "current_version": 1, "revision": 1},
+		},
+		"total": 1,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := recordedRequest{Method: r.Method, Path: r.URL.Path}
+		if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPatch || r.Method == http.MethodPut) {
+			_ = json.NewDecoder(r.Body).Decode(&rec.Body)
+		}
+		mu.Lock()
+		reqs = append(reqs, rec)
+		mu.Unlock()
+
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issue-workflows":
+			_ = json.NewEncoder(w).Encode(map[string]any{"workflows": []any{review}, "total": 1})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/issue-workflows/"+testWorkflowUUID:
+			_ = json.NewEncoder(w).Encode(review)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/programs":
+			_ = json.NewEncoder(w).Encode(programs)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/agents":
+			_ = json.NewEncoder(w).Encode([]any{})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/squads":
+			_ = json.NewEncoder(w).Encode([]any{})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/members"):
+			_ = json.NewEncoder(w).Encode([]any{})
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/issue-workflows/"+testWorkflowUUID+"/handoffs/"):
+			_ = json.NewEncoder(w).Encode(review)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	setCLITestServerEnv(t, srv.URL)
+	return srv, &reqs
+}
+
+func handoffSetCmd(t *testing.T, handler, output string) *cobra.Command {
+	t.Helper()
+	cmd := &cobra.Command{}
+	cmd.Flags().String("handler", "", "")
+	cmd.Flags().String("instructions", "", "")
+	cmd.Flags().String("instructions-file", "", "")
+	cmd.Flags().String("next", "", "")
+	cmd.Flags().String("back", "", "")
+	cmd.Flags().Bool("route-by-instructions", false, "")
+	cmd.Flags().String("copy-for-project", "", "")
+	cmd.Flags().String("output", output, "")
+	if handler != "" {
+		_ = cmd.Flags().Set("handler", handler)
+	}
+	return cmd
+}
+
+func TestWorkflowHandoffSetSelectsProgramOnlyByTypedSelector(t *testing.T) {
+	_, reqs := programWorkflowTestServer(t)
+	cmd := handoffSetCmd(t, "program:"+testProgramUUID, "json")
+	if err := runWorkflowHandoffSet(cmd, []string{testWorkflowUUID, "in_progress"}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	put := lastRequest(t, *reqs, http.MethodPut)
+	handler, _ := put.Body["handler"].(map[string]any)
+	if handler["type"] != "program" || handler["id"] != testProgramUUID {
+		t.Fatalf("handler = %v, want the typed program", put.Body["handler"])
+	}
+}
+
+func TestWorkflowHandoffSetRejectsUnknownAndMalformedPrograms(t *testing.T) {
+	programWorkflowTestServer(t)
+
+	malformed := handoffSetCmd(t, "program:not-a-uuid", "json")
+	if err := runWorkflowHandoffSet(malformed, []string{testWorkflowUUID, "in_progress"}); err == nil ||
+		!strings.Contains(err.Error(), "invalid program selector") {
+		t.Fatalf("malformed selector error = %v, want an invalid selector message", err)
+	}
+
+	unknown := handoffSetCmd(t, "program:77777777-7777-7777-7777-777777777777", "json")
+	if err := runWorkflowHandoffSet(unknown, []string{testWorkflowUUID, "in_progress"}); err == nil ||
+		!strings.Contains(err.Error(), "no enabled program found") {
+		t.Fatalf("unknown program error = %v, want a rejection", err)
+	}
+}
+
+func TestWorkflowHandoffSetNeverResolvesAProgramByName(t *testing.T) {
+	_, reqs := programWorkflowTestServer(t)
+	// "Build it" is both the step's instructions and the Program's name; the
+	// name must never rebind the step to the Program.
+	cmd := handoffSetCmd(t, "Build it", "json")
+	err := runWorkflowHandoffSet(cmd, []string{testWorkflowUUID, "in_progress"})
+	if err == nil {
+		put := lastRequest(t, *reqs, http.MethodPut)
+		handler, _ := put.Body["handler"].(map[string]any)
+		if handler["type"] == "program" {
+			t.Fatalf("a name selected a program: %v", put.Body["handler"])
+		}
+		return
+	}
+	if strings.Contains(err.Error(), "program") && !strings.Contains(err.Error(), "no ") {
+		t.Fatalf("a name must not resolve to a program: %v", err)
+	}
+}
+
+func TestWorkflowTablePrintsTheStoredProgramHandler(t *testing.T) {
+	step := map[string]any{"status_key": "in_progress", "handler": map[string]any{"type": "program", "id": testProgramUUID}}
+	if got := formatStepHandler(step); got != "program:"+testProgramUUID {
+		t.Fatalf("formatStepHandler = %q, want the stored type and id", got)
+	}
+}

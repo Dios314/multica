@@ -69,6 +69,8 @@ import { EMPTY_COMMENT_RUNS, isRunFailureNotice, orderVisibleThreadRows, type Co
 import { descriptionPreview } from "./description-preview";
 import { useCommentAnnotations } from "./use-comment-annotations";
 import { anchorCommentTopOnCollapse, CollapsibleCommentBody } from "./collapsible-comment-body";
+import { parseProgramResultBody } from "@multica/core/programs";
+import { ProgramResultView } from "../../programs/components/program-result-view";
 import { useAttachmentVersions } from "./deliverables/attachment-versions";
 import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
@@ -1008,7 +1010,7 @@ function CommentRow({
         <ActorAvatar
           actorType={entry.actor_type}
           actorId={entry.actor_id}
-          name={entry.actor_name}
+          name={authorDisplayName(entry, getActorName)}
           avatarUrl={entry.actor_avatar_url}
           profileRequiresDirectoryEntry
           size="md"
@@ -1016,7 +1018,7 @@ function CommentRow({
           showStatusDot
         />
         <span className="cursor-pointer text-body font-medium">
-          {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
+          {authorDisplayName(entry, getActorName)}
         </span>
         <CommentMcpBadge entry={entry} currentUserId={currentUserId} />
         {isPendingEntry ? (
@@ -1140,6 +1142,7 @@ function CommentRow({
               onUploadingChange={edit.onUploadingChange}
               debounceMs={100}
               currentIssueId={issueId}
+              mentionIncludePrograms
               attachments={edit.editorAttachments}
             />
           </div>
@@ -1172,6 +1175,7 @@ function CommentRow({
             <div className="min-w-0 flex-1">
               <CommentTriggerChips
                 recipients={edit.recipients}
+                programs={edit.triggerPreview.programs}
                 blocked={edit.triggerPreview.blocked}
                 hasAllMembersMention={edit.triggerPreview.hasAllMembersMention}
                 draftContent={edit.content}
@@ -1200,6 +1204,10 @@ function CommentRow({
           </div>
           {edit.isDragOver && <FileDropOverlay />}
         </div>
+      ) : isProgramResultComment(entry) ? (
+        <div className="pl-12 pr-4 max-md:pl-3 max-md:pr-3" data-comment-content={entry.id} data-find-unit={entry.id}>
+          <ProgramResultCommentBody entry={entry} />
+        </div>
       ) : (
         <>
           <CollapsibleCommentBody
@@ -1212,7 +1220,7 @@ function CommentRow({
             className="pl-12 pr-4 max-md:pl-3 max-md:pr-3"
           >
             <div tabIndex={currentUserId ? 0 : undefined} role="group"
-              aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
+              aria-label={t(($) => $.reply.annotations.source_label, { name: authorDisplayName(entry, getActorName) })}
               data-comment-content={entry.id} data-find-unit={entry.id} className="text-body leading-relaxed text-foreground">
               <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
             </div>
@@ -1258,7 +1266,7 @@ function ReplyToQuote({ entry, onJump }: { entry: TimelineEntry; onJump?: (comme
   const { t } = useT("issues");
   const { getActorName } = useActorName();
   const label = t(($) => $.comment.replying_to, {
-    name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id),
+    name: authorDisplayName(entry, getActorName),
     preview: descriptionPreview(entry.content ?? ""),
   });
   return (
@@ -1362,6 +1370,46 @@ function AgentRunCommentImpl({ run, standalone = false, commentProps, entering =
 // said, and the disclosure only added a click between the reader and the text.
 // Provenance still lives on `quick_action_id`; it is data, not decoration.
 
+// A trusted Program result comment names its executing Program from the
+// server-side metadata, which survives a rename or a disabled Program and needs
+// no live directory lookup.
+function authorDisplayName(
+  entry: TimelineEntry,
+  getActorName: (type: string, id: string) => string,
+): string {
+  if (entry.actor_type === "program") {
+    return entry.program_result?.program_name || getActorName(entry.actor_type, entry.actor_id);
+  }
+  return entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
+}
+
+// A server-authored Program result row is trusted metadata, never Markdown:
+// its body is data, so it renders through the read-only result view (or as an
+// inert summary label) and can never become active markup.
+function isProgramResultComment(entry: TimelineEntry): boolean {
+  return entry.actor_type === "program" || Boolean(entry.program_run_id);
+}
+
+function ProgramResultCommentBody({
+  entry,
+  className,
+}: {
+  entry: TimelineEntry;
+  className?: string;
+}) {
+  const metadata = entry.program_result ?? null;
+  if (metadata?.summary) {
+    return <p className={cn("text-caption text-muted-foreground", className)}>{entry.content}</p>;
+  }
+  return (
+    <ProgramResultView
+      result={parseProgramResultBody(entry.content ?? "")}
+      metadata={metadata}
+      className={className}
+    />
+  );
+}
+
 function CommentCardImpl({
   issueId,
   replyScrollParent,
@@ -1426,7 +1474,7 @@ function CommentCardImpl({
     issueId,
     draftKey: threadDraftKey,
     sources: [entry, ...replies].filter((e) => e.type === "comment" && !isDeletedComment(e))
-      .map((e) => ({ id: e.id, name: e.actor_name || getActorName(e.actor_type, e.actor_id), revision: e.revision })),
+      .map((e) => ({ id: e.id, name: authorDisplayName(e, getActorName), revision: e.revision })),
     enabled: !!currentUserId,
     onOpen: () => { if (replyFolded) onResolvedExpandChange?.(entry.id, true); },
     onRevealCollapsed: (commentId) => expandBody(commentId, { instant: true }),
@@ -1724,7 +1772,7 @@ function CommentCardImpl({
                   <ActorAvatar
                     actorType={entry.actor_type}
                     actorId={entry.actor_id}
-                    name={entry.actor_name}
+                    name={authorDisplayName(entry, getActorName)}
                     avatarUrl={entry.actor_avatar_url}
                     profileRequiresDirectoryEntry
                     size="md"
@@ -1732,7 +1780,7 @@ function CommentCardImpl({
                     showStatusDot
                   />
                   <span className="shrink-0 cursor-pointer text-body font-medium">
-                    {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
+                    {authorDisplayName(entry, getActorName)}
                   </span>
                   <CommentMcpBadge entry={entry} currentUserId={currentUserId} />
                   {isPendingEntry ? (
@@ -1889,6 +1937,7 @@ function CommentCardImpl({
                     onUploadingChange={edit.onUploadingChange}
                     debounceMs={100}
                     currentIssueId={issueId}
+                    mentionIncludePrograms
                     attachments={edit.editorAttachments}
                   />
                 </div>
@@ -1921,6 +1970,7 @@ function CommentCardImpl({
                       )}
                     <CommentTriggerChips
                       recipients={edit.recipients}
+                      programs={edit.triggerPreview.programs}
                       blocked={edit.triggerPreview.blocked}
                       hasAllMembersMention={edit.triggerPreview.hasAllMembersMention}
                       draftContent={edit.content}
@@ -1949,6 +1999,10 @@ function CommentCardImpl({
                 </div>
                 {edit.isDragOver && <FileDropOverlay />}
               </div>
+            ) : isProgramResultComment(entry) ? (
+              <div className="pl-8 max-md:pl-0" data-comment-content={entry.id} data-find-unit={entry.id}>
+                <ProgramResultCommentBody entry={entry} />
+              </div>
             ) : !noticeRun && (
               <>
                 <CollapsibleCommentBody
@@ -1961,7 +2015,7 @@ function CommentCardImpl({
                   className="pl-8 max-md:pl-0"
                 >
                   <div tabIndex={currentUserId ? 0 : undefined} role="group"
-                    aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
+                    aria-label={t(($) => $.reply.annotations.source_label, { name: authorDisplayName(entry, getActorName) })}
                     data-comment-content={entry.id} data-find-unit={entry.id} className="text-body leading-relaxed text-foreground">
                     <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
                   </div>

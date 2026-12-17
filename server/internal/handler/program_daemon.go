@@ -461,6 +461,16 @@ func (h *Handler) tryClaimProgramRunInWorkspace(ctx context.Context, authInfo pr
 			if !pd.BashSupported || pd.OwnerID != authInfo.ownerID {
 				return ClaimProgramRunResponse{}, false, nil
 			}
+			// Lock order: issue (FOR KEY SHARE) BEFORE program_run (FOR UPDATE).
+			if scope, sErr := qtx.GetProgramRunIssueScope(ctx, db.GetProgramRunIssueScopeParams{
+				WorkspaceID: authInfo.wsUUID,
+				ID:          binding.RunID,
+			}); sErr == nil && scope.IssueID.Valid {
+				_, _ = qtx.LockIssueForKeyShare(ctx, db.LockIssueForKeyShareParams{
+					ID:          scope.IssueID,
+					WorkspaceID: authInfo.wsUUID,
+				})
+			}
 			locked, lockErr := qtx.GetProgramRunInWorkspaceForUpdate(ctx, db.GetProgramRunInWorkspaceForUpdateParams{
 				WorkspaceID: authInfo.wsUUID,
 				ID:          binding.RunID,
@@ -480,12 +490,15 @@ func (h *Handler) tryClaimProgramRunInWorkspace(ctx context.Context, authInfo pr
 				}
 				return ClaimProgramRunResponse{}, false, nil
 			}
-			grant, granted, _, prepErr := h.prepareAndFinalizeProgramGrant(ctx, qtx, lockedRowToProgramRun(locked), pd, binding.ClaimID, claimReqID, true, nil)
+			grant, granted, settled, prepErr := h.prepareAndFinalizeProgramGrant(ctx, qtx, lockedRowToProgramRun(locked), pd, binding.ClaimID, claimReqID, true, nil)
 			if prepErr != nil {
 				return ClaimProgramRunResponse{}, false, prepErr
 			}
 			if err := tx.Commit(ctx); err != nil {
 				return ClaimProgramRunResponse{}, false, err
+			}
+			if settled && locked.IssueID.Valid {
+				h.afterProgramRunSettled(ctx, authInfo.wsUUID, locked.ID)
 			}
 			if !granted {
 				return ClaimProgramRunResponse{}, false, nil
@@ -520,6 +533,7 @@ func (h *Handler) tryClaimProgramRunInWorkspace(ctx context.Context, authInfo pr
 	type candidateKey struct {
 		id        pgtype.UUID
 		createdAt pgtype.Timestamptz
+		issueID   pgtype.UUID
 	}
 	daemonIsPublic := pd.Visibility == "public"
 	allowedPrincipals := programDaemonAllowedPrincipals(pd)
@@ -537,7 +551,7 @@ func (h *Handler) tryClaimProgramRunInWorkspace(ctx context.Context, authInfo pr
 			}
 			keys := make([]candidateKey, len(rows))
 			for i, r := range rows {
-				keys[i] = candidateKey{id: r.ID, createdAt: r.CreatedAt}
+				keys[i] = candidateKey{id: r.ID, createdAt: r.CreatedAt, issueID: r.IssueID}
 			}
 			return keys, nil
 		}
@@ -555,7 +569,7 @@ func (h *Handler) tryClaimProgramRunInWorkspace(ctx context.Context, authInfo pr
 		}
 		keys := make([]candidateKey, len(rows))
 		for i, r := range rows {
-			keys[i] = candidateKey{id: r.ID, createdAt: r.CreatedAt}
+			keys[i] = candidateKey{id: r.ID, createdAt: r.CreatedAt, issueID: r.IssueID}
 		}
 		return keys, nil
 	}
@@ -564,7 +578,15 @@ func (h *Handler) tryClaimProgramRunInWorkspace(ctx context.Context, authInfo pr
 	cursor := start
 	scanCache := newProgramClaimScanCache()
 	skippedAny := false
+	settledIssueRunIDs := make([]pgtype.UUID, 0)
 	tryCandidate := func(k candidateKey) (ClaimProgramRunResponse, bool, error) {
+		// Lock order: issue (FOR KEY SHARE) BEFORE program_run (FOR UPDATE SKIP LOCKED).
+		if k.issueID.Valid {
+			_, _ = qtx.LockIssueForKeyShare(ctx, db.LockIssueForKeyShareParams{
+				ID:          k.issueID,
+				WorkspaceID: authInfo.wsUUID,
+			})
+		}
 		run, lockErr := qtx.LockClaimableProgramRunForUpdateSkipLocked(ctx, db.LockClaimableProgramRunForUpdateSkipLockedParams{
 			WorkspaceID: authInfo.wsUUID,
 			ID:          k.id,
@@ -595,6 +617,9 @@ func (h *Handler) tryClaimProgramRunInWorkspace(ctx context.Context, authInfo pr
 				}
 			}
 			return grant, true, nil
+		}
+		if settled && run.IssueID.Valid {
+			settledIssueRunIDs = append(settledIssueRunIDs, run.ID)
 		}
 		if !settled {
 			skippedAny = true
@@ -661,6 +686,9 @@ scan:
 	if err := tx.Commit(ctx); err != nil {
 		return ClaimProgramRunResponse{}, false, err
 	}
+	for _, rid := range settledIssueRunIDs {
+		h.afterProgramRunSettled(ctx, authInfo.wsUUID, rid)
+	}
 	return grant, granted, nil
 }
 
@@ -702,6 +730,53 @@ func checkUnsharedProgramResources(ctx context.Context, qtx *db.Queries, pd db.P
 		return nil
 	}
 	return qtx.UpdateProgramDaemonResourceScanCursor(ctx, next)
+}
+
+// checkProgramRunIssueScope re-verifies Issue existence, original project
+// binding, and (for assignment Runs) active assignment generation under lock.
+// A workflow Run must also still belong to a current entry whose step the
+// issue still sits on. Mention Runs have AssignmentGeneration unset and stay
+// independent of owner changes. Returns (terminalState, reason, fenced, err).
+func checkProgramRunIssueScope(ctx context.Context, qtx *db.Queries, run db.ProgramRun, checkAssignmentGeneration bool) (string, string, bool, error) {
+	if !run.IssueID.Valid {
+		return "", "", false, nil
+	}
+	iss, err := qtx.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{
+		ID:          run.IssueID,
+		WorkspaceID: run.WorkspaceID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "cancelled", "issue_deleted", true, nil
+		}
+		return "", "", false, err
+	}
+	if !iss.ProjectID.Valid || iss.ProjectID != run.ProjectID {
+		return "failed", "issue_project_changed", true, nil
+	}
+	if checkAssignmentGeneration && run.AssignmentGeneration.Valid {
+		if !iss.AssigneeType.Valid || iss.AssigneeType.String != "program" ||
+			!iss.AssigneeID.Valid || iss.AssigneeID != run.ProgramID ||
+			!iss.ProgramAssignmentGeneration.Valid || iss.ProgramAssignmentGeneration != run.AssignmentGeneration {
+			return "cancelled", "assignment_superseded", true, nil
+		}
+	}
+	// Pre-start only: a workflow Run whose entry is no longer current must not
+	// start. A report that arrives later still settles against its own entry;
+	// the drain is what refuses to move an issue that has left the step.
+	if checkAssignmentGeneration && run.SourceKind == "workflow" {
+		entry, err := qtx.GetProgramWorkflowEntryByRun(ctx, db.GetProgramWorkflowEntryByRunParams{
+			WorkspaceID: run.WorkspaceID,
+			RunID:       run.ID,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", "", false, err
+		}
+		if errors.Is(err, pgx.ErrNoRows) || entry.State != programEntryStateCurrent || entry.StatusKey != iss.Status {
+			return "cancelled", "step_left", true, nil
+		}
+	}
+	return "", "", false, nil
 }
 
 // settleUndeliverableProgramRun terminates a queued Run that can never be
@@ -837,6 +912,25 @@ func (h *Handler) prepareAndFinalizeProgramGrant(
 			State:        "cancelled",
 			ResultReason: "program_disabled",
 		})
+		return ClaimProgramRunResponse{}, false, true, nil
+	}
+
+	// Recheck Issue scope and active assignment generation before granting a claim.
+	if termState, reason, fenced, scopeErr := checkProgramRunIssueScope(ctx, qtx, run, true); scopeErr != nil {
+		return ClaimProgramRunResponse{}, false, false, scopeErr
+	} else if fenced {
+		_, _ = qtx.SettleProgramRunTerminal(ctx, db.SettleProgramRunTerminalParams{
+			WorkspaceID:  run.WorkspaceID,
+			ID:           run.ID,
+			State:        termState,
+			ResultReason: reason,
+		})
+		if reason == "issue_deleted" {
+			_, _ = qtx.MarkProgramRunResultSkipped(ctx, db.MarkProgramRunResultSkippedParams{
+				WorkspaceID: run.WorkspaceID,
+				ID:          run.ID,
+			})
+		}
 		return ClaimProgramRunResponse{}, false, true, nil
 	}
 
@@ -1014,6 +1108,18 @@ func (h *Handler) StartProgramRun(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
+	// Lock order: issue (FOR KEY SHARE) BEFORE program_run (FOR UPDATE) so
+	// concurrent Issue reassignment/deletion and Run start can never deadlock.
+	if scope, sErr := qtx.GetProgramRunIssueScope(ctx, db.GetProgramRunIssueScopeParams{
+		WorkspaceID: authInfo.wsUUID,
+		ID:          runID,
+	}); sErr == nil && scope.IssueID.Valid {
+		_, _ = qtx.LockIssueForKeyShare(ctx, db.LockIssueForKeyShareParams{
+			ID:          scope.IssueID,
+			WorkspaceID: authInfo.wsUUID,
+		})
+	}
+
 	locked, err := qtx.GetProgramRunInWorkspaceForUpdate(ctx, db.GetProgramRunInWorkspaceForUpdateParams{
 		WorkspaceID: authInfo.wsUUID,
 		ID:          runID,
@@ -1061,8 +1167,36 @@ func (h *Handler) StartProgramRun(w http.ResponseWriter, r *http.Request) {
 			State:        "cancelled",
 			ResultReason: "program_disabled",
 		})
+		_ = markProgramWorkflowEntryPendingInTx(ctx, qtx, authInfo.wsUUID, locked.ID)
 		_ = tx.Commit(ctx)
+		if locked.IssueID.Valid {
+			h.afterProgramRunSettled(ctx, authInfo.wsUUID, locked.ID)
+		}
 		writeProgramJSONError(w, http.StatusConflict, "program_disabled", "program was disabled before start")
+		return
+	}
+	if termState, reason, fenced, scopeErr := checkProgramRunIssueScope(ctx, qtx, lockedRowToProgramRun(locked), true); scopeErr != nil {
+		writeError(w, http.StatusInternalServerError, "failed to verify issue scope")
+		return
+	} else if fenced {
+		_, _ = qtx.SettleProgramRunTerminal(ctx, db.SettleProgramRunTerminalParams{
+			WorkspaceID:  authInfo.wsUUID,
+			ID:           locked.ID,
+			State:        termState,
+			ResultReason: reason,
+		})
+		if reason == "issue_deleted" {
+			_, _ = qtx.MarkProgramRunResultSkipped(ctx, db.MarkProgramRunResultSkippedParams{
+				WorkspaceID: authInfo.wsUUID,
+				ID:          locked.ID,
+			})
+		}
+		_ = markProgramWorkflowEntryPendingInTx(ctx, qtx, authInfo.wsUUID, locked.ID)
+		_ = tx.Commit(ctx)
+		if locked.IssueID.Valid && reason != "issue_deleted" {
+			h.afterProgramRunSettled(ctx, authInfo.wsUUID, locked.ID)
+		}
+		writeProgramJSONError(w, http.StatusConflict, reason, "issue scope or assignment changed before start")
 		return
 	}
 	pr, err := qtx.GetProjectResourceInWorkspace(ctx, db.GetProjectResourceInWorkspaceParams{
@@ -1172,6 +1306,17 @@ func (h *Handler) HeartbeatProgramRun(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
+	// Lock order: issue (FOR KEY SHARE) BEFORE program_run (FOR UPDATE).
+	if scope, sErr := qtx.GetProgramRunIssueScope(ctx, db.GetProgramRunIssueScopeParams{
+		WorkspaceID: authInfo.wsUUID,
+		ID:          runID,
+	}); sErr == nil && scope.IssueID.Valid {
+		_, _ = qtx.LockIssueForKeyShare(ctx, db.LockIssueForKeyShareParams{
+			ID:          scope.IssueID,
+			WorkspaceID: authInfo.wsUUID,
+		})
+	}
+
 	locked, err := qtx.GetProgramRunInWorkspaceForUpdate(ctx, db.GetProgramRunInWorkspaceForUpdateParams{
 		WorkspaceID: authInfo.wsUUID,
 		ID:          runID,
@@ -1220,6 +1365,25 @@ func (h *Handler) HeartbeatProgramRun(w http.ResponseWriter, r *http.Request) {
 			State:        "expired",
 			ResultReason: reason,
 		})
+		_ = markProgramWorkflowEntryPendingInTx(ctx, qtx, authInfo.wsUUID, locked.ID)
+		_ = tx.Commit(ctx)
+		if locked.IssueID.Valid {
+			h.afterProgramRunSettled(ctx, authInfo.wsUUID, locked.ID)
+		}
+		writeJSON(w, http.StatusOK, HeartbeatProgramRunResponse{
+			RunID:     uuidToString(locked.ID),
+			Active:    false,
+			Cancelled: true,
+			Reason:    reason,
+		})
+		return
+	}
+
+	// Recheck Issue scope & active assignment generation mid-run.
+	if _, reason, fenced, scopeErr := checkProgramRunIssueScope(ctx, qtx, lockedRowToProgramRun(locked), true); scopeErr != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check issue scope")
+		return
+	} else if fenced {
 		stopResp(true, reason)
 		return
 	}
@@ -1346,6 +1510,17 @@ func (h *Handler) SubmitProgramRunResult(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 
+	// Lock order: issue (FOR KEY SHARE) BEFORE program_run (FOR UPDATE).
+	if scope, sErr := qtx.GetProgramRunIssueScope(ctx, db.GetProgramRunIssueScopeParams{
+		WorkspaceID: authInfo.wsUUID,
+		ID:          runID,
+	}); sErr == nil && scope.IssueID.Valid {
+		_, _ = qtx.LockIssueForKeyShare(ctx, db.LockIssueForKeyShareParams{
+			ID:          scope.IssueID,
+			WorkspaceID: authInfo.wsUUID,
+		})
+	}
+
 	locked, err := qtx.GetProgramRunInWorkspaceForUpdate(ctx, db.GetProgramRunInWorkspaceForUpdateParams{
 		WorkspaceID: authInfo.wsUUID,
 		ID:          runID,
@@ -1428,9 +1603,25 @@ func (h *Handler) SubmitProgramRunResult(w http.ResponseWriter, r *http.Request)
 			State:        "expired",
 			ResultReason: reason,
 		})
+		_ = markProgramWorkflowEntryPendingInTx(ctx, qtx, authInfo.wsUUID, locked.ID)
 		_ = tx.Commit(ctx)
+		if locked.IssueID.Valid {
+			h.afterProgramRunSettled(ctx, authInfo.wsUUID, locked.ID)
+		}
 		writeProgramJSONError(w, http.StatusConflict, "lease_expired", "run lease or deadline has expired")
 		return
+	}
+
+	// Recheck Issue existence and original project before establishing success
+	// on an Issue-linked Run (AC06). Assignment supersession does NOT reject a
+	// report outright (cancel_requested_at already forces cancelled if requested);
+	// a project move or deletion prevents establishing success.
+	issueScopeFencedReason := ""
+	if _, reason, fenced, scopeErr := checkProgramRunIssueScope(ctx, qtx, lockedRowToProgramRun(locked), false); scopeErr != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check issue scope")
+		return
+	} else if fenced {
+		issueScopeFencedReason = reason
 	}
 
 	// Derive terminal outcome strictly on the server from process exit semantics,
@@ -1446,6 +1637,14 @@ func (h *Handler) SubmitProgramRunResult(w http.ResponseWriter, r *http.Request)
 	programDisabled := progErr != nil || prog.DisabledAt.Valid
 
 	switch {
+	case issueScopeFencedReason == "issue_deleted":
+		finalState = "cancelled"
+		finalExit = pgtype.Int4{Valid: false}
+		finalReason = "issue_deleted"
+	case issueScopeFencedReason == "issue_project_changed":
+		finalState = "failed"
+		finalExit = pgtype.Int4{Valid: false}
+		finalReason = "issue_project_changed"
 	case programDisabled:
 		// AC03: unfinished disabled work cannot report success.
 		finalState = "cancelled"
@@ -1505,9 +1704,16 @@ func (h *Handler) SubmitProgramRunResult(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to settle program run")
 		return
 	}
+	if err := markProgramWorkflowEntryPendingInTx(ctx, qtx, settled.WorkspaceID, settled.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to mark program workflow entry pending")
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit result settlement")
 		return
+	}
+	if settled.IssueID.Valid {
+		h.afterProgramRunSettled(ctx, authInfo.wsUUID, settled.ID)
 	}
 
 	writeJSON(w, http.StatusOK, programRunToResponse(settled))

@@ -695,7 +695,8 @@
       "channels": "메신저",
       "workflows": "워크플로",
       "voice_input": "음성 입력",
-      "multica_mcp": "Multica MCP"
+      "multica_mcp": "Multica MCP",
+      "programs": "프로그램"
     },
     "groups": {
       "personal": "개인",
