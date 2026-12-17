@@ -22,7 +22,7 @@ name: Mobile Verify
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - "apps/mobile/**"
       - "packages/core/**"
@@ -33,7 +33,7 @@ on:
       - "turbo.json"
       - ".github/workflows/mobile-verify.yml"
   pull_request:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - "apps/mobile/**"
       - "packages/core/**"
@@ -45,7 +45,7 @@ on:
       - ".github/workflows/mobile-verify.yml"
 
 # Same rule as ci.yml: the push path filter only sees the commits in that
-# push, so a cancelled main run would never be re-checked.
+# push, so a cancelled push run would never be re-checked.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

@@ -3,11 +3,11 @@
 // on the base branch, or by another migration the same branch adds.
 //
 // TestMigrationNumericPrefixesAreUnique checks the same rule, but a PR's CI
-// runs it only against the main of the moment it was pushed. When main later
+// runs it only against the base at the time of the push. If the base later
 // gains a migration with the same number there is no textual conflict, the
-// PR stays green, and merging it turns main red (MUL-9832). So run this
-// against a freshly fetched main right before merging. The migration-numbers
-// workflow also re-runs it for every open PR whenever main gains a migration
+// PR stays green, and merging it breaks the base branch (MUL-9832). So run this
+// against a freshly fetched base right before merging. The migration-numbers
+// workflow also re-runs it for every open PR whenever its base gains a migration
 // and posts the result as a commit status on each PR head.
 //
 // The check models the merge result: the base's migrations, minus the ones
@@ -80,7 +80,7 @@ export function checkRefs({ base, head, cwd }) {
 }
 
 // Leaves out the suggested number on purpose: it moves with every migration
-// main gains, and the open-PR sweep reposts a status only when this text
+// the base gains, and the open-PR sweep reposts a status only when this text
 // changes.
 export function summarize(collisions, baseLabel) {
   if (collisions.length === 0) return `Migration numbers are free on ${baseLabel}`;
@@ -130,7 +130,7 @@ function main(argv) {
       `${collisions.length} migration number(s) collide with ${base}.`,
       "Rename both the .up.sql and .down.sql files (and any references to the",
       "version, such as concurrent index cleanups in server/cmd/migrate/main.go),",
-      "then fetch main again and rerun this check before merging.",
+      `then refresh ${base} and rerun this check before merging.`,
     ].join("\n"),
   );
   return 1;

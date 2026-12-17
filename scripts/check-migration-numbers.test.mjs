@@ -94,6 +94,7 @@ test("the CLI catches a collision the branch's own base never had", (t) => {
   git("add", ".");
   git("commit", "-m", "base");
 
+  git("branch", "dev");
   git("checkout", "-b", "feature");
   addMigration("719_feature");
   git("add", ".");
@@ -109,6 +110,7 @@ test("the CLI catches a collision the branch's own base never had", (t) => {
     "no textual conflict, so nothing else stops the merge");
 
   git("checkout", "feature");
+  assert.equal(run("--base", "dev").status, 0, "a collision on main must not block a PR into dev");
   const stale = run("--base", "main");
   assert.equal(stale.status, 1);
   assert.match(stale.stdout, /719_feature uses migration number 719, already taken by 719_other; renumber it to 721/);
