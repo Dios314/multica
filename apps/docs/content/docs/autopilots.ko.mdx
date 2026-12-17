@@ -207,3 +207,11 @@ multica autopilot trigger-rotate-url <autopilot-id> <trigger-id>
 - [인박스와 구독](/inbox) — 실행 알림이 도착하는 위치를 확인합니다.
 - [실행](/tasks) — 실행 상태와 실패 처리를 알아봅니다.
 - [태스크 깨우기](/issue-wakeups) — 나중에 에이전트를 기존 태스크로 돌아오게 합니다.
+
+## Program 오토파일럿
+
+**담당자** 컨트롤에는 **Programs** 그룹도 있습니다. 저장된 Program을 선택하면 Runbook이 선택적 설명, 저장된 스크립트의 읽기 전용 미리보기, Program 링크로 대체됩니다. 오토파일럿은 스크립트를 저장하지 않으며 저장된 어떤 내용도 실행되지 않습니다.
+
+각 발생은 Program Run을 하나만 승인하고 저장된 스크립트를 인수 없이 실행합니다. 비활성화된 Program, 누락되었거나 모호한 프로젝트 디렉터리, 권한이 없는 머신은 안전한 사유와 함께 종료 run을 기록하고 Agent로 대체되지 않습니다. **구독자**는 **Create issue**에서만 설정할 수 있으며, **Run only** 오토파일럿은 이를 표시하거나 제출하지 않습니다.
+
+run 기록과 run 상세는 Program Run의 상태, 시작 및 종료 시각, 소요 시간, 실패 사유와 Program 화면과 동일한 읽기 전용 결과(`stdout`, `stderr`, 종료 코드)를 보여줍니다. 읽을 권한이 없는 Run은 표시되지 않습니다.

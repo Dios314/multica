@@ -632,3 +632,5 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 - [認證與令牌](/auth-tokens) — PAT 的建立、續期和吊銷。
 - [故障排查](/troubleshooting) — 命令報錯和執行不開始的排查路徑。
 - [建立和配置 AI 代理](/agents-create) — `agent create` 各欄位的完整語義。
+
+`autopilot create` 與 `autopilot update` 也接受 `--program-id <uuid>`（Program 的正規 UUID，與 `--agent`、`--squad`、`--squad-id` 互斥）。兩個指令都會輸出已儲存的負責人類型與 ID；非 UUID 的值會在發出請求前被拒絕。

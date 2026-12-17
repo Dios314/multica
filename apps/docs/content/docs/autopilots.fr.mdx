@@ -207,3 +207,11 @@ Consultez [Utiliser le CLI](/cli) pour la liste complète des paramètres.
 - [Boîte de réception et abonnements](/inbox) — où arrivent les notifications d'exécution.
 - [Exécutions](/tasks) — états des exécutions et gestion des échecs.
 - [Réveils de tâches](/issue-wakeups) — faire revenir un agent plus tard sur une tâche existante.
+
+## Autopilots de Program
+
+Le champ **Assigné** propose aussi un groupe **Programs**. Choisir un Program enregistré remplace le Runbook par une description facultative, un aperçu en lecture seule du script enregistré et un lien vers celui-ci : l'Autopilot ne stocke aucun script et rien de ce qu'il stocke n'est exécuté.
+
+Chaque occurrence admet un Run de Program qui exécute le script enregistré sans arguments. Un Program désactivé, un répertoire de projet manquant ou ambigu, ou une machine sans autorisation enregistre un run terminal avec un motif sûr et ne se replie jamais sur un agent. Les **abonnés** ne se configurent qu'en mode **Create issue** ; un Autopilot **Run only** ne les affiche ni ne les envoie.
+
+L'historique et le détail d'un run affichent l'état, les heures de début et de fin, la durée, le motif d'échec du Run de Program, ainsi que le même résultat en lecture seule (`stdout`, `stderr`, code de sortie) que les surfaces Program. Un Run que vous n'êtes pas autorisé à lire est absent.

@@ -83,9 +83,9 @@ func markProgramWorkflowEntryPendingInTx(ctx context.Context, qtx *db.Queries, w
 	return err
 }
 
-// afterProgramRunSettled marks the Run's entry pending, drains the transition
-// it decides, and publishes the single result comment. Every terminal path
-// calls it after its own commit.
+// afterProgramRunSettled marks the Run's entry and Autopilot occurrence
+// pending, drains the transitions they decide, and publishes the single result
+// comment. Every terminal path calls it after its own commit.
 func (h *Handler) afterProgramRunSettled(ctx context.Context, workspaceID, runID pgtype.UUID) {
 	if _, err := h.Queries.MarkProgramWorkflowEntryPendingForRun(ctx, db.MarkProgramWorkflowEntryPendingForRunParams{
 		WorkspaceID: workspaceID,
@@ -93,7 +93,11 @@ func (h *Handler) afterProgramRunSettled(ctx context.Context, workspaceID, runID
 	}); err != nil {
 		slog.Warn("program workflow entry: mark pending failed", "run_id", uuidToString(runID), "error", err)
 	}
+	if _, err := h.Queries.MarkAutopilotRunProgramSettlePendingForRun(ctx, runID); err != nil {
+		slog.Warn("program autopilot occurrence: mark pending failed", "run_id", uuidToString(runID), "error", err)
+	}
 	h.drainProgramWorkflowTransitionsBestEffort(ctx)
+	h.drainProgramAutopilotSettlementsBestEffort(ctx)
 	h.publishProgramRunResultBestEffort(ctx, workspaceID, runID)
 }
 

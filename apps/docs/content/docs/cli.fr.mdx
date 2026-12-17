@@ -649,3 +649,5 @@ Il passe entièrement par votre CLI authentifié et n'accorde aucun accès qui l
 - [Authentification et jetons](/auth-tokens) — créer, renouveler et révoquer des PAT.
 - [Dépannage](/troubleshooting) — diagnostiquer les erreurs de commande et les exécutions qui ne démarrent jamais.
 - [Créer et configurer un agent](/agents-create) — la sémantique complète de chaque champ de `agent create`.
+
+`autopilot create` et `autopilot update` acceptent aussi `--program-id <uuid>` (UUID canonique du Program, mutuellement exclusif avec `--agent`, `--squad` et `--squad-id`). Les deux commandes affichent le type et l'ID de l'assigné stocké ; une valeur non-UUID est refusée avant toute requête.

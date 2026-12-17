@@ -19,7 +19,15 @@ const mockCreateTrigger = vi.hoisted(() => vi.fn());
 const mockUpdateTrigger = vi.hoisted(() => vi.fn());
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
-vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ name: "Acme" }) }));
+vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ name: "Acme" }),
+  useWorkspacePaths: () => ({ settings: () => "/acme/settings" }),
+}));
+
+vi.mock("@multica/core/programs", () => ({
+  usePrograms: () => ({ programs: [], total: 0 }),
+  useProgram: () => ({ data: undefined, isLoading: false }),
+}));
 
 vi.mock("@multica/core/workspace/queries", () => ({
   agentListOptions: (wsId: string) => ({

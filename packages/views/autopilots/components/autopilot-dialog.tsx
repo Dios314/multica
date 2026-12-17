@@ -40,6 +40,8 @@ import { Button } from "@multica/ui/components/ui/button";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentListOptions, squadListOptions } from "@multica/core/workspace/queries";
+import { useProgram, usePrograms } from "@multica/core/programs";
+import { useWorkspacePaths } from "@multica/core/paths";
 import { projectListOptions } from "@multica/core/projects/queries";
 import {
   useCreateAutopilot,
@@ -127,6 +129,8 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: squads = [] } = useQuery(squadListOptions(wsId));
   const { data: projects = [] } = useQuery(projectListOptions(wsId));
+  const { programs } = usePrograms(wsId);
+  const paths = useWorkspacePaths();
   const [isExpanded, setIsExpanded] = useState(false);
 
   const isCreate = props.mode === "create";
@@ -239,9 +243,20 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
       const squad = squads.find((s) => s.id === assigneeId);
       return squad ? { name: squad.name, description: squad.description } : null;
     }
+    if (assigneeType === "program") {
+      const program = programs.find((p) => p.id === assigneeId);
+      return program ? { name: program.name, description: program.description } : null;
+    }
     const agent = agents.find((a) => a.id === assigneeId);
     return agent ? { name: agent.name, description: agent.description } : null;
-  }, [agents, squads, assigneeId, assigneeType]);
+  }, [agents, squads, programs, assigneeId, assigneeType]);
+  // A Program Autopilot carries no runbook and no script: the saved Program is
+  // previewed read-only, and only for a caller who may read its source.
+  const isProgramAssignee = assigneeType === "program" && assigneeId.length > 0;
+  const programPreview = useProgram(wsId, isProgramAssignee ? assigneeId : null, {
+    includeSource: true,
+    enabled: isProgramAssignee,
+  });
   const selectedProject = useMemo(
     () => projects.find((project) => project.id === projectId) ?? null,
     [projects, projectId],
@@ -316,10 +331,16 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
           assignee_type: assigneeType,
           assignee_id: assigneeId,
           execution_mode: executionMode,
-          subscribers: subscriberUserIds.map((user_id) => ({
-            user_type: "member" as const,
-            user_id,
-          })),
+          // Subscribers belong to Create issue only: a Run only autopilot
+          // neither shows nor submits them (AC18).
+          ...(executionMode === "create_issue"
+            ? {
+                subscribers: subscriberUserIds.map((user_id) => ({
+                  user_type: "member" as const,
+                  user_id,
+                })),
+              }
+            : {}),
         });
         let triggerOk = true;
         let triggerErrMessage: string | null = null;
@@ -370,7 +391,12 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
           changes.assignee_id = assigneeId;
         }
         if (executionMode !== opened.execution_mode) changes.execution_mode = executionMode;
-        if (subscriberUserIds.join() !== (opened.subscriber_user_ids ?? []).join()) {
+        // A Run only autopilot submits no subscribers, so switching to it
+        // leaves the stored rows intact instead of clearing them (AC18).
+        if (
+          executionMode === "create_issue" &&
+          subscriberUserIds.join() !== (opened.subscriber_user_ids ?? []).join()
+        ) {
           changes.subscribers = subscriberUserIds.map((user_id) => ({
             user_type: "member" as const,
             user_id,
@@ -570,23 +596,46 @@ export function AutopilotDialog(props: AutopilotDialogProps) {
 
             <div className="px-6 pb-2 shrink-0 flex items-baseline gap-2">
               <span className="text-micro font-semibold tracking-[0.08em] text-muted-foreground uppercase">
-                {t(($) => $.dialog.runbook_label)}
+                {isProgramAssignee
+                  ? t(($) => $.dialog.program_description_label)
+                  : t(($) => $.dialog.runbook_label)}
               </span>
               <span className="text-caption text-muted-foreground">
-                {t(($) => $.dialog.runbook_hint)}
+                {isProgramAssignee
+                  ? t(($) => $.dialog.program_description_hint)
+                  : t(($) => $.dialog.runbook_hint)}
               </span>
             </div>
 
-            <div className="flex-1 min-h-0 px-6 pb-6 flex flex-col lg:h-full">
-              <div className="min-h-[200px] lg:min-h-0 lg:h-full overflow-y-auto rounded-lg border border-border bg-background transition-colors focus-within:border-input px-4 py-3">
+            <div className="flex-1 min-h-0 px-6 pb-6 flex flex-col lg:h-full gap-3">
+              <div
+                className={cn(
+                  "overflow-y-auto rounded-lg border border-border bg-background transition-colors focus-within:border-input px-4 py-3",
+                  isProgramAssignee
+                    ? "min-h-[120px] max-h-[40%]"
+                    : "min-h-[200px] lg:min-h-0 lg:h-full",
+                )}
+              >
                 <ContentEditor
                   defaultValue={initial.description ?? ""}
-                  placeholder={t(($) => $.dialog.description_placeholder)}
+                  placeholder={
+                    isProgramAssignee
+                      ? t(($) => $.dialog.program_description_placeholder)
+                      : t(($) => $.dialog.description_placeholder)
+                  }
                   onUpdate={setDescription}
                   debounceMs={300}
                   showBubbleMenu={false}
                 />
               </div>
+              {isProgramAssignee && (
+                <ProgramSourcePreview
+                  script={programPreview.data?.script ?? null}
+                  loading={programPreview.isLoading}
+                  programName={selectedAssignee?.name ?? ""}
+                  href={`${paths.settings()}?tab=programs`}
+                />
+              )}
             </div>
           </div>
 
@@ -813,6 +862,47 @@ function AgentSection({
           {t(($) => $.dialog.error_assignee_required)}
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * Read-only preview of the saved Program an Autopilot is bound to. Nothing here
+ * is editable and nothing here is submitted: the Run executes the Program's own
+ * pinned bytes, and the Autopilot carries no script at all.
+ */
+function ProgramSourcePreview({
+  script,
+  loading,
+  programName,
+  href,
+}: {
+  script: string | null;
+  loading: boolean;
+  programName: string;
+  href: string;
+}) {
+  const { t } = useT("autopilots");
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-micro font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+          {t(($) => $.dialog.program_preview_label)}
+        </span>
+        <a
+          href={href}
+          className="text-caption text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+        >
+          {t(($) => $.dialog.program_open_link)}
+        </a>
+      </div>
+      <pre className="min-h-[120px] flex-1 overflow-auto rounded-lg border border-border bg-muted/30 px-4 py-3 font-mono text-caption whitespace-pre-wrap break-words">
+        {loading
+          ? ""
+          : script !== null
+            ? script
+            : t(($) => $.dialog.program_preview_unavailable, { name: programName })}
+      </pre>
     </div>
   );
 }

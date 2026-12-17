@@ -207,3 +207,11 @@ Veja [Usando a CLI](/cli) para os parâmetros completos.
 - [Caixa de entrada e inscrições](/inbox) — onde chegam as notificações de execução.
 - [Execuções](/tasks) — estados de execução e tratamento de falhas.
 - [Despertar de tarefas](/issue-wakeups) — faça um agente voltar a uma tarefa existente mais tarde.
+
+## Autopilots de Program
+
+O controle **Responsável** também oferece um grupo **Programs**. Selecionar um Program salvo substitui o Runbook por uma descrição opcional, uma pré-visualização somente leitura do script salvo e um link para ele: o Autopilot não armazena script e nada do que ele armazena é executado.
+
+Cada ocorrência admite um único Run de Program que executa o script salvo sem argumentos. Um Program desativado, um diretório de projeto ausente ou ambíguo, ou uma máquina sem autorização registra um run terminal com motivo seguro e nunca recorre a um agente. **Assinantes** só podem ser configurados em **Create issue**; um Autopilot **Run only** não os exibe nem os envia.
+
+O histórico e o detalhe do run mostram o estado, os horários de início e término, a duração, o motivo da falha do Run de Program e o mesmo resultado somente leitura (`stdout`, `stderr`, código de saída) usado pelas superfícies de Program. Um Run que você não pode ler fica ausente.

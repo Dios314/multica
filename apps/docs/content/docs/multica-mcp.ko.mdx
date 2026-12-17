@@ -120,3 +120,5 @@ Issue 도구도 동일한 계약으로 Program을 지원합니다. `create_issue
 - [인증 및 토큰](/auth-tokens) — 세션, PAT, 머신 자격 증명 동작 방식.
 - [CLI 사용하기](/cli) — 로컬 로그인 및 `multica mcp` 사용법.
 - [보안 모델](/security-model) — 워크스페이스 격리 및 권한 보호.
+
+공개 MCP는 Autopilot 도구를 노출하지 않습니다. 어떤 MCP 호출자도 Program 오토파일럿을 생성, 재지정 또는 트리거할 수 없습니다. Program 도구는 API, 웹 대화상자, CLI와 동일한 ID와 동일한 거부를 해결하며, 읽기 전용 범위는 여전히 쓰기를 허용하지 않습니다.

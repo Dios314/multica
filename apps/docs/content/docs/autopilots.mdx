@@ -207,3 +207,11 @@ See [Using the CLI](/cli) for the full parameters.
 - [Inbox and subscriptions](/inbox) — where run notifications arrive.
 - [Runs](/tasks) — run states and failure handling.
 - [Issue wakeups](/issue-wakeups) — bring an agent back to an existing issue later.
+
+## Program autopilots
+
+The **Assignee** control also offers a **Programs** group. Selecting a saved Program replaces the Runbook with an optional description, a read-only preview of the Program's saved script and a link to it: the Autopilot stores no script, and nothing it stores is executed.
+
+Every occurrence admits one Program Run that executes the saved script with no arguments. A disabled Program, a missing or ambiguous project directory, or a machine without authority records a terminal run with a safe reason and never falls back to an agent. When no authorized runtime is online, the occurrence ends in a terminal failure without entering a queue and without falling back to an Agent. **Subscribers** are configurable only in **Create issue**; a **Run only** Autopilot neither shows nor submits them.
+
+Run history and run detail show the Program Run's state, start and finish time, duration, failure reason, and the same read-only result (`stdout`, `stderr`, exit code) the Program surfaces use. A Run you are not authorized to read is absent.

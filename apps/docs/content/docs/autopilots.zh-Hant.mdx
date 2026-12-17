@@ -204,3 +204,11 @@ multica autopilot trigger-rotate-url <autopilot-id> <trigger-id>
 - [收件箱與訂閱](/inbox) — 執行通知的接收位置。
 - [執行](/tasks) — 執行狀態與失敗處理。
 - [任務喚醒](/issue-wakeups) — 讓 AI 代理之後回到已有任務接著做。
+
+## Program 自動駕駛
+
+**負責人**控制項也提供 **Programs** 分組。選擇已儲存的 Program 後，Runbook 會被選填說明、該 Program 已儲存腳本的唯讀預覽以及指向它的連結取代：自動駕駛不儲存任何腳本，其儲存的內容都不會被執行。
+
+每次觸發只准入一個 Program Run，並以無參數方式執行已儲存的腳本。Program 被停用、專案目錄缺失或有歧義、機器未獲授權時，會記錄帶安全原因的終態 run，且絕不回退給 Agent。**訂閱人**僅在 **Create issue** 模式下可設定；**Run only** 自動駕駛既不顯示也不提交訂閱人。
+
+run 歷史與 run 詳情會顯示該 Program Run 的狀態、開始與結束時間、耗時、失敗原因，以及與 Program 各介面相同的唯讀結果（`stdout`、`stderr`、結束碼）。無權讀取的 Run 不會出現。

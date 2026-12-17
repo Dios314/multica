@@ -139,9 +139,10 @@ func init() {
 	// create
 	autopilotCreateCmd.Flags().String("title", "", "Autopilot title (required)")
 	autopilotCreateCmd.Flags().String("description", "", "Autopilot description (used as the run prompt)")
-	autopilotCreateCmd.Flags().String("agent", "", "Assignee agent (name or ID); one of --agent, --squad, --squad-id is required")
+	autopilotCreateCmd.Flags().String("agent", "", "Assignee agent (name or ID); one of --agent, --squad, --squad-id, --program-id is required")
 	autopilotCreateCmd.Flags().String("squad", "", "Assignee squad (name or ID)")
 	autopilotCreateCmd.Flags().String("squad-id", "", "Assignee squad ID (canonical UUID)")
+	autopilotCreateCmd.Flags().String("program-id", "", "Assignee program ID (canonical UUID); mutually exclusive with --agent, --squad and --squad-id")
 	autopilotCreateCmd.Flags().String("mode", "", "Execution mode: create_issue or run_only (required)")
 	autopilotCreateCmd.Flags().String("project", "", "Project ID (optional)")
 	autopilotCreateCmd.Flags().String("issue-title-template", "", "Template for issue titles (create_issue mode). Only {{date}} (UTC, YYYY-MM-DD) is interpolated; any other {{...}} token is rejected at create-time.")
@@ -154,6 +155,7 @@ func init() {
 	autopilotUpdateCmd.Flags().String("agent", "", "New assignee agent (name or ID)")
 	autopilotUpdateCmd.Flags().String("squad", "", "New assignee squad (name or ID)")
 	autopilotUpdateCmd.Flags().String("squad-id", "", "New assignee squad ID (canonical UUID)")
+	autopilotUpdateCmd.Flags().String("program-id", "", "New assignee program ID (canonical UUID); mutually exclusive with --agent, --squad and --squad-id")
 	autopilotUpdateCmd.Flags().String("project", "", "New project ID (use empty string to clear)")
 	autopilotUpdateCmd.Flags().String("status", "", "New status (active, paused)")
 	autopilotUpdateCmd.Flags().String("mode", "", "New execution mode (create_issue or run_only)")
@@ -434,7 +436,7 @@ func runAutopilotCreate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if !hasAssignee {
-		return fmt.Errorf("--agent, --squad, or --squad-id is required")
+		return fmt.Errorf("--agent, --squad, --squad-id, or --program-id is required")
 	}
 
 	body := map[string]any{
@@ -474,6 +476,7 @@ func runAutopilotCreate(cmd *cobra.Command, _ []string) error {
 		return cli.PrintJSON(os.Stdout, result)
 	}
 	fmt.Printf("Autopilot created: %s (%s)\n", strVal(result, "title"), strVal(result, "id"))
+	fmt.Printf("Assignee: %s %s\n", strVal(result, "assignee_type"), strVal(result, "assignee_id"))
 	return nil
 }
 
@@ -566,6 +569,7 @@ func runAutopilotUpdate(cmd *cobra.Command, args []string) error {
 		return cli.PrintJSON(os.Stdout, result)
 	}
 	fmt.Printf("Autopilot updated: %s (%s)\n", strVal(result, "title"), strVal(result, "id"))
+	fmt.Printf("Assignee: %s %s\n", strVal(result, "assignee_type"), strVal(result, "assignee_id"))
 	return nil
 }
 
@@ -1216,21 +1220,33 @@ func resolveAutopilotAssigneeFromFlags(ctx context.Context, client *cli.APIClien
 	agentSet := cmd.Flags().Changed("agent")
 	squadSet := cmd.Flags().Changed("squad")
 	squadIDSet := cmd.Flags().Changed("squad-id")
+	programIDSet := cmd.Flags().Changed("program-id")
 
 	setCount := 0
-	for _, set := range []bool{agentSet, squadSet, squadIDSet} {
+	for _, set := range []bool{agentSet, squadSet, squadIDSet, programIDSet} {
 		if set {
 			setCount++
 		}
 	}
 	if setCount > 1 {
-		return "", "", false, fmt.Errorf("--agent, --squad, and --squad-id are mutually exclusive")
+		return "", "", false, fmt.Errorf("--agent, --squad, --squad-id, and --program-id are mutually exclusive")
 	}
 	if setCount == 0 {
 		if required {
-			return "", "", false, fmt.Errorf("--agent, --squad, or --squad-id is required")
+			return "", "", false, fmt.Errorf("--agent, --squad, --squad-id, or --program-id is required")
 		}
 		return "", "", false, nil
+	}
+
+	if programIDSet {
+		// A Program assignee is selected by canonical UUID only: no fuzzy name
+		// matching, matching the Issue and workflow precedent.
+		id, _ := cmd.Flags().GetString("program-id")
+		id = strings.TrimSpace(id)
+		if !uuidRegexp.MatchString(id) {
+			return "", "", true, fmt.Errorf("--program-id must be a canonical UUID")
+		}
+		return "program", id, true, nil
 	}
 
 	if agentSet {

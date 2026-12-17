@@ -504,6 +504,8 @@ func autopilotRunFromTerminalRow(row db.UpdateAutopilotRunTerminalWithQuotaRow) 
 		PlannedAt: row.PlannedAt, WebhookDeliveryID: row.WebhookDeliveryID,
 		QuotaReservationID: row.QuotaReservationID, ReasonCode: row.ReasonCode,
 		IdempotencyKey: row.IdempotencyKey,
+		ProgramRunID:   row.ProgramRunID, ProgramSettleState: row.ProgramSettleState,
+		ProgramSettleReason: row.ProgramSettleReason,
 	}
 }
 

@@ -152,7 +152,10 @@
     "skipped_group": {
       "label": "Ignorées",
       "summary": "{{count}} exécutions ignorées"
-    }
+    },
+    "program_started": "Démarré {{time}}",
+    "program_finished": "Terminé {{time}}",
+    "program_duration": "A pris {{ms}} ms"
   },
   "webhook_payload": {
     "label": "Événement webhook :",
@@ -322,7 +325,7 @@
     "toast_update_failed": "Échec de la mise à jour de l'automatisation",
     "section_assignee": "Assigné à",
     "select_agent": "Sélectionner un agent",
-    "select_assignee": "Sélectionner un agent ou un squad",
+    "select_assignee": "Sélectionner un agent, une escouade ou un programme",
     "section_project": "Projet",
     "project_hint": "Définit aussi le lieu des exécutions : le dépôt ou le répertoire local du projet",
     "no_project": "Aucun projet",
@@ -382,7 +385,7 @@
     "schedule_empty": "Aucune planification — cette automatisation ne s'exécute que sur déclenchement manuel.",
     "schedule_add": "Ajouter une planification",
     "error_title_required": "Saisissez un nom pour cette automatisation.",
-    "error_assignee_required": "Choisissez l'agent ou le squad qui exécutera cette automatisation.",
+    "error_assignee_required": "Choisissez l'agent, l'escouade ou le programme qui exécutera cet autopilote.",
     "output_modes": {
       "create_issue": {
         "label": "Créer une tâche",
@@ -393,7 +396,13 @@
         "description": "Exécution silencieuse, aucune tâche créée"
       }
     },
-    "event_filter_condition_all": "Et la charge utile remplit toutes les conditions"
+    "event_filter_condition_all": "Et la charge utile remplit toutes les conditions",
+    "program_description_label": "Description",
+    "program_description_hint": "Facultatif — jamais exécuté",
+    "program_description_placeholder": "Note facultative sur cet autopilote",
+    "program_preview_label": "Script enregistré (lecture seule)",
+    "program_preview_unavailable": "Vous ne pouvez pas lire la source de ce programme.",
+    "program_open_link": "Ouvrir le programme"
   },
   "schedule_editor": {
     "time_label": "Heure",
@@ -484,11 +493,12 @@
   "agent_picker": {
     "filter_placeholder": "Filtrer les agents ou les squads...",
     "select_agent": "Sélectionner un agent",
-    "select_assignee": "Sélectionner un agent ou un squad",
+    "select_assignee": "Sélectionner un agent, une escouade ou un programme",
     "agents_group": "Agents",
     "squads_group": "Squads",
     "agent_runtime_required": "Associez un runtime avant de sélectionner cet agent",
-    "squad_runtime_required": "Associez un runtime au chef de ce squad avant de le sélectionner"
+    "squad_runtime_required": "Associez un runtime au chef de ce squad avant de le sélectionner",
+    "programs_group": "Programmes"
   },
   "timezone_picker": {
     "search_placeholder": "Rechercher un fuseau horaire..."

@@ -25,6 +25,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon"
 	"github.com/multica-ai/multica/server/internal/datakey"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/programsecret"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
@@ -53,6 +54,14 @@ type programIssueE2EEnv struct {
 	daemonHome   string
 	claimCalls   *atomic.Int64
 	srv          *httptest.Server
+	// h is the handler behind srv, so a test can drive an occurrence that the
+	// public ingress would only enqueue for a worker.
+	h *handler.Handler
+	// The embedded Bash-only daemon, restartable so a test can re-verify
+	// persisted values after the machine reconnects.
+	daemonCfg    daemon.Config
+	daemonCancel context.CancelFunc
+	daemonDone   chan error
 }
 
 func newProgramIssueE2EEnv(t *testing.T) *programIssueE2EEnv {
@@ -115,7 +124,7 @@ func newProgramIssueE2EEnv(t *testing.T) *programIssueE2EEnv {
 		t.Fatalf("NewStaticKeyring: %v", err)
 	}
 	bus := events.New()
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), bus, analytics.NoopClient{}, nil, RouterOptions{
+	router, h := NewRouterWithOptions(testPool, realtime.NewHub(), bus, analytics.NoopClient{}, nil, RouterOptions{
 		ProgramSecrets: programsecret.NewCodec(kr),
 	})
 	// The real server records issue activity from the event bus; wire the same
@@ -149,6 +158,7 @@ func newProgramIssueE2EEnv(t *testing.T) *programIssueE2EEnv {
 		fixtureToken: fixtureToken,
 		claimCalls:   claimCalls,
 		srv:          srv,
+		h:            h,
 	}
 
 	// Preserve host Go caches before overriding HOME so `go build` reuses them.
@@ -204,36 +214,9 @@ func newProgramIssueE2EEnv(t *testing.T) *programIssueE2EEnv {
 		ProgramExecTimeout:       30 * time.Second,
 		ProgramVisibility:        "private",
 	}
-	d := daemon.New(dCfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	dCtx, dCancel := context.WithCancel(context.Background())
-	dDone := make(chan error, 1)
-	go func() { dDone <- d.Run(dCtx) }()
-	t.Cleanup(func() {
-		dCancel()
-		select {
-		case <-dDone:
-		case <-time.After(10 * time.Second):
-			t.Errorf("embedded daemon did not stop cleanly within 10s")
-		}
-	})
-
-	regDeadline := time.Now().Add(20 * time.Second)
-	for {
-		select {
-		case runErr := <-dDone:
-			t.Fatalf("embedded daemon exited prematurely before registering: %v", runErr)
-		default:
-		}
-		var bashOK bool
-		err := testPool.QueryRow(ctx, `SELECT bash_supported FROM program_daemon WHERE workspace_id = $1 AND daemon_id = $2`, wsID, daemonID).Scan(&bashOK)
-		if err == nil && bashOK {
-			break
-		}
-		if time.Now().After(regDeadline) {
-			t.Fatalf("embedded daemon did not register program capability in time: err=%v", err)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	env.daemonCfg = dCfg
+	env.startDaemon()
+	t.Cleanup(func() { env.stopDaemon() })
 
 	env.cliBin = filepath.Join(t.TempDir(), "multica-issue-e2e")
 	buildCmd := exec.Command("go", "build", "-mod=readonly", "-o", env.cliBin, "../multica")
@@ -241,6 +224,60 @@ func newProgramIssueE2EEnv(t *testing.T) *programIssueE2EEnv {
 		t.Fatalf("build multica CLI: %v\n%s", err, string(out))
 	}
 	return env
+}
+
+// startDaemon runs the embedded Bash-only daemon and waits until it registers
+// its Program capability.
+func (e *programIssueE2EEnv) startDaemon() {
+	e.t.Helper()
+	d := daemon.New(e.daemonCfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	dCtx, dCancel := context.WithCancel(context.Background())
+	dDone := make(chan error, 1)
+	go func() { dDone <- d.Run(dCtx) }()
+	e.daemonCancel = dCancel
+	e.daemonDone = dDone
+
+	regDeadline := time.Now().Add(20 * time.Second)
+	for {
+		select {
+		case runErr := <-dDone:
+			e.t.Fatalf("embedded daemon exited prematurely before registering: %v", runErr)
+		default:
+		}
+		var bashOK bool
+		err := testPool.QueryRow(e.ctx, `SELECT bash_supported FROM program_daemon WHERE workspace_id = $1 AND daemon_id = $2`, e.wsID, e.daemonID).Scan(&bashOK)
+		if err == nil && bashOK {
+			return
+		}
+		if time.Now().After(regDeadline) {
+			e.t.Fatalf("embedded daemon did not register program capability in time: err=%v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// stopDaemon stops the embedded daemon and waits for a clean exit.
+func (e *programIssueE2EEnv) stopDaemon() {
+	e.t.Helper()
+	if e.daemonCancel == nil {
+		return
+	}
+	e.daemonCancel()
+	select {
+	case <-e.daemonDone:
+	case <-time.After(10 * time.Second):
+		e.t.Errorf("embedded daemon did not stop cleanly within 10s")
+	}
+	e.daemonCancel = nil
+	e.daemonDone = nil
+}
+
+// restartDaemon reconnects the same machine: the daemon process goes away and
+// a new one registers the same daemon ID.
+func (e *programIssueE2EEnv) restartDaemon() {
+	e.t.Helper()
+	e.stopDaemon()
+	e.startDaemon()
 }
 
 func (e *programIssueE2EEnv) apiCall(token, method, path string, body any) (int, map[string]any, []byte) {
@@ -425,6 +462,10 @@ func (e *programIssueE2EEnv) countResultComments(issueID, runID string) int {
 // markers counts the per-invocation marker files the Bash scripts write. Each
 // invocation writes exactly one, so this proves "one start per admitted Run".
 func (e *programIssueE2EEnv) markers() int {
+	return e.markersWithPrefix("marker-")
+}
+
+func (e *programIssueE2EEnv) markersWithPrefix(prefix string) int {
 	e.t.Helper()
 	entries, err := os.ReadDir(e.projectDir)
 	if err != nil {
@@ -432,7 +473,7 @@ func (e *programIssueE2EEnv) markers() int {
 	}
 	n := 0
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "marker-") {
+		if strings.HasPrefix(entry.Name(), prefix) {
 			n++
 		}
 	}

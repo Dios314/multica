@@ -3,6 +3,15 @@ SELECT * FROM agent_runtime
 WHERE workspace_id = $1
 ORDER BY created_at ASC;
 
+-- name: ListAgentRuntimesByDaemonInWorkspace :many
+-- Every runtime row one daemon owns in a workspace, so a Program Autopilot
+-- occurrence can decide whether the machine that owns the bound directory is
+-- available. A daemon carries one row per provider, so the caller aggregates.
+SELECT * FROM agent_runtime
+WHERE workspace_id = $1
+  AND daemon_id = $2
+ORDER BY created_at ASC;
+
 -- name: ListAgentRuntimeIDsByWorkspace :many
 SELECT id FROM agent_runtime
 WHERE workspace_id = $1

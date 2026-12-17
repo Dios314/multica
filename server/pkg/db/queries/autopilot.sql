@@ -881,3 +881,54 @@ SELECT EXISTS (
 -- Powers the per-row can_write flag on the list endpoint without an N+1.
 SELECT autopilot_id FROM autopilot_collaborator
 WHERE user_type = 'member' AND user_id = $1;
+
+-- =====================
+-- Program Autopilot occurrence linkage
+-- =====================
+
+-- name: SetAutopilotRunProgramRun :execrows
+-- Links one Autopilot occurrence to the Program Run it admitted. The link is
+-- written once: a replayed delivery or a repeated dispatch of the same
+-- occurrence resolves to the original Run through the origin-event identity
+-- and never overwrites an existing link.
+UPDATE autopilot_run
+SET program_run_id = sqlc.arg('program_run_id')
+WHERE id = sqlc.arg('run_id')
+  AND program_run_id IS NULL;
+
+-- name: LockAutopilotRunForUpdate :one
+SELECT * FROM autopilot_run
+WHERE id = $1
+FOR UPDATE;
+
+-- name: MarkAutopilotRunProgramSettlePendingForRun :execrows
+-- Durable pending marker for an Autopilot occurrence whose Program Run reached
+-- a terminal state. Safe to call from any terminal path: an occurrence that is
+-- not a Program occurrence, or already resolved, is left alone.
+UPDATE autopilot_run
+SET program_settle_state = 'pending'
+WHERE program_run_id = sqlc.arg('program_run_id')
+  AND program_settle_state IS NULL;
+
+-- name: ListPendingAutopilotProgramSettlements :many
+-- Bounded drain page for the Autopilot occurrence settlement loop. An
+-- occurrence whose linked Program Run is terminal and whose marker is still
+-- unresolved is picked up, so a lost post-settle mark self-heals.
+SELECT ar.*
+FROM autopilot_run ar
+JOIN autopilot a ON a.id = ar.autopilot_id
+JOIN program_run pr ON pr.id = ar.program_run_id AND pr.workspace_id = a.workspace_id
+WHERE ar.program_run_id IS NOT NULL
+  AND (ar.program_settle_state IS NULL OR ar.program_settle_state = 'pending')
+  AND pr.state IN ('succeeded', 'failed', 'cancelled', 'expired')
+ORDER BY ar.created_at ASC, ar.id ASC
+LIMIT sqlc.arg('page_size');
+
+-- name: SettleAutopilotRunProgramSettlement :execrows
+-- Resolves an unresolved occurrence exactly once. A second drain, a late report
+-- or a concurrent settlement matches no row and changes nothing.
+UPDATE autopilot_run
+SET program_settle_state = sqlc.arg('state'),
+    program_settle_reason = sqlc.arg('reason')
+WHERE id = sqlc.arg('run_id')
+  AND (program_settle_state IS NULL OR program_settle_state = 'pending');

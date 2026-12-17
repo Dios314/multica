@@ -152,7 +152,10 @@
     "skipped_group": {
       "label": "Skipped",
       "summary": "{{count}} skipped runs"
-    }
+    },
+    "program_started": "Started {{time}}",
+    "program_finished": "Finished {{time}}",
+    "program_duration": "Took {{ms}} ms"
   },
   "webhook_payload": {
     "label": "Webhook event:",
@@ -322,7 +325,7 @@
     "toast_update_failed": "Failed to update autopilot",
     "section_assignee": "Assignee",
     "select_agent": "Select agent",
-    "select_assignee": "Select agent or squad",
+    "select_assignee": "Select agent, squad or program",
     "section_project": "Project",
     "project_hint": "Also sets where runs execute — the project's repository or local directory",
     "no_project": "No project",
@@ -382,7 +385,7 @@
     "schedule_empty": "No schedule — this autopilot only runs when triggered manually.",
     "schedule_add": "Add schedule",
     "error_title_required": "Enter a name for this autopilot.",
-    "error_assignee_required": "Choose the agent or squad that will run this autopilot.",
+    "error_assignee_required": "Choose the agent, squad or program that will run this autopilot.",
     "output_modes": {
       "create_issue": {
         "label": "Create issue",
@@ -393,7 +396,13 @@
         "description": "Silent run, no issue created"
       }
     },
-    "event_filter_condition_all": "And payload matches all conditions"
+    "event_filter_condition_all": "And payload matches all conditions",
+    "program_description_label": "Description",
+    "program_description_hint": "Optional — never executed",
+    "program_description_placeholder": "Optional note about this autopilot",
+    "program_preview_label": "Saved script (read-only)",
+    "program_preview_unavailable": "You cannot read this program's source.",
+    "program_open_link": "Open program"
   },
   "schedule_editor": {
     "time_label": "Time",
@@ -484,11 +493,12 @@
   "agent_picker": {
     "filter_placeholder": "Filter agents or squads...",
     "select_agent": "Select agent",
-    "select_assignee": "Select agent or squad",
+    "select_assignee": "Select agent, squad or program",
     "agents_group": "Agents",
     "squads_group": "Squads",
     "agent_runtime_required": "Bind a runtime before selecting this agent",
-    "squad_runtime_required": "Bind a runtime to this squad's leader before selecting it"
+    "squad_runtime_required": "Bind a runtime to this squad's leader before selecting it",
+    "programs_group": "Programs"
   },
   "timezone_picker": {
     "search_placeholder": "Search timezone..."
